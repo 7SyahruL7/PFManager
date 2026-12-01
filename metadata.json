@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Personal Financial Manager",
+  "description": "Aplikasi pencatatan keuangan pribadi dan bersama dengan akuntansi double-entry, tabungan target, dan template transaksi per user.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
