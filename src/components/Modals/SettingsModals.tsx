@@ -10,6 +10,8 @@ import type {
   PeriodRange,
   ThemeConfig,
   UserFilter,
+  UserKey,
+  UserWishlistItem,
   WishlistItem,
 } from '../../types/finance';
 import {
@@ -23,13 +25,16 @@ import {
   fmt,
   getAkun,
   GN,
+  isAccountAllowedForUser,
   JENIS,
   lbl,
   ledger,
+  normalizeSafeWishlistUrl,
   parseAccountsImportFile,
   parseDigits,
   pemilikLabel,
   rp,
+  sortAkunByKode,
   tgl,
   THEME_PRESETS,
   uName,
@@ -61,16 +66,24 @@ const ModalHeader: React.FC<ModalHeaderProps> = ({
   </div>
 );
 
-/* 1. Pin Modal */
+/* 1. Pin Modal (Per User) */
 export const PinModal: React.FC<{
   S: FinanceState;
+  sheet: UserKey;
   onTogglePin: (id: number) => void;
   onClose: () => void;
-}> = ({ S, onTogglePin, onClose }) => {
-  const sorted = [...S.akun].sort((a, b) => a.jenis - b.jenis || byKode(a, b));
+}> = ({ S, sheet, onTogglePin, onClose }) => {
+  const sorted = sortAkunByKode(
+    S.akun.filter((a) => isAccountAllowedForUser(a, sheet))
+  );
+  const currentPins = S.pinsU?.[sheet] || [];
   return (
     <div data-lenis-prevent>
-      <ModalHeader title="Pilih Akun di Menu Utama" actionLabel="Selesai" onClose={onClose} />
+      <ModalHeader
+        title={`Pilih Akun di Menu Utama (${uName(S, sheet)})`}
+        actionLabel="Selesai"
+        onClose={onClose}
+      />
       <div
         className="rounded-3xl border px-4 py-2"
         style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
@@ -83,7 +96,7 @@ export const PinModal: React.FC<{
           >
             <input
               type="checkbox"
-              checked={S.pins.includes(a.id)}
+              checked={currentPins.includes(a.id)}
               onChange={() => onTogglePin(a.id)}
               className="w-5 h-5 accent-[var(--hero)] shrink-0"
             />
@@ -111,7 +124,9 @@ export const AkunModal: React.FC<{
   onSaveAkunList: (nextAkun: Akun[], nextSeq: number) => void;
   onClose: () => void;
 }> = ({ S, onSaveAkunList, onClose }) => {
-  const [draftAkun, setDraftAkun] = useState<Akun[]>(() => S.akun.map((a) => ({ ...a })));
+  const [draftAkun, setDraftAkun] = useState<Akun[]>(() =>
+    sortAkunByKode(S.akun.map((a) => ({ ...a })))
+  );
   const [draftSeq, setDraftSeq] = useState<number>(S.seq);
   const [kode, setKode] = useState('');
   const [awal, setAwal] = useState('0');
@@ -119,8 +134,46 @@ export const AkunModal: React.FC<{
   const [jenis, setJenis] = useState<AkunJenis>(1);
   const [pemilik, setPemilik] = useState<Pemilik>('all');
   const [err, setErr] = useState('');
+  const [editId, setEditId] = useState<number | null>(null);
+  const [editKode, setEditKode] = useState('');
+  const [editNama, setEditNama] = useState('');
+  const [editErr, setEditErr] = useState('');
   const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const startEdit = (a: Akun) => {
+    setEditId(a.id);
+    setEditKode(a.kode);
+    setEditNama(a.nama);
+    setEditErr('');
+  };
+
+  const applyEdit = () => {
+    if (editId === null) return;
+    const cleanKode = editKode.trim();
+    const cleanNama = editNama.trim();
+    if (!cleanKode || !cleanNama) {
+      setEditErr('Nomor/kode dan nama akun wajib diisi.');
+      return;
+    }
+    if (
+      draftAkun.some(
+        (a) => a.id !== editId && a.kode.toLowerCase() === cleanKode.toLowerCase()
+      )
+    ) {
+      setEditErr('Nomor/kode akun sudah dipakai akun lain.');
+      return;
+    }
+    setDraftAkun((prev) =>
+      sortAkunByKode(
+        prev.map((a) =>
+          a.id === editId ? { ...a, kode: cleanKode, nama: cleanNama } : a
+        )
+      )
+    );
+    setEditId(null);
+    setEditErr('');
+  };
 
   const handleAdd = () => {
     const cleanKode = kode.trim();
@@ -135,10 +188,12 @@ export const AkunModal: React.FC<{
     }
     const nextSeq = draftSeq + 1;
     setDraftSeq(nextSeq);
-    setDraftAkun((prev) => [
-      ...prev,
-      { id: nextSeq, kode: cleanKode, nama: cleanNama, jenis, awal: +awal || 0, pemilik },
-    ]);
+    setDraftAkun((prev) =>
+      sortAkunByKode([
+        ...prev,
+        { id: nextSeq, kode: cleanKode, nama: cleanNama, jenis, awal: +awal || 0, pemilik },
+      ])
+    );
     setKode('');
     setNama('');
     setAwal('0');
@@ -174,7 +229,7 @@ export const AkunModal: React.FC<{
       };
     });
     setDraftSeq(nextSeq);
-    setDraftAkun((prev) => [...prev, ...added]);
+    setDraftAkun((prev) => sortAkunByKode([...prev, ...added]));
     setImportMsg({
       ok: true,
       text: `${added.length} akun ditambahkan ke draf${
@@ -338,50 +393,189 @@ export const AkunModal: React.FC<{
         style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
       >
         {draftAkun.length ? (
-          draftAkun.map((a) => (
-            <div
-              key={a.id}
-              className="flex justify-between items-center gap-2 py-2.5 first:pt-1 last:pb-1"
-              style={{ borderColor: 'var(--line)' }}
-            >
-              <div className="min-w-0">
-                <div className="text-[14px] font-bold truncate">
-                  {lbl(a)}{' '}
-                  <span className="text-[12px] font-normal" style={{ color: 'var(--mut)' }}>
-                    · {pemilikLabel(S, a.pemilik)}
-                  </span>
+          draftAkun.map((a) =>
+            editId === a.id ? (
+              <div
+                key={a.id}
+                className="py-3 first:pt-1 last:pb-1 space-y-2.5"
+                style={{ borderColor: 'var(--line)' }}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      className="block text-[12px] mb-1"
+                      style={{ color: 'var(--mut)' }}
+                    >
+                      Nomor / Kode akun
+                    </label>
+                    <input
+                      value={editKode}
+                      onChange={(e) => setEditKode(e.target.value)}
+                      className="w-full rounded-xl border px-3 py-2 text-[14px]"
+                      style={{
+                        backgroundColor: 'var(--inp)',
+                        borderColor: 'var(--line)',
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      className="block text-[12px] mb-1"
+                      style={{ color: 'var(--mut)' }}
+                    >
+                      Saldo awal (terkunci)
+                    </label>
+                    <input
+                      readOnly
+                      disabled
+                      value={fmt(a.awal)}
+                      className="w-full rounded-xl border px-3 py-2 text-[14px] font-num opacity-70 cursor-not-allowed"
+                      style={{
+                        backgroundColor: 'var(--bg)',
+                        borderColor: 'var(--line)',
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="text-[12px]" style={{ color: 'var(--mut)' }}>
-                  {JENIS[a.jenis]} · saldo awal {fmt(a.awal)}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      className="block text-[12px] mb-1"
+                      style={{ color: 'var(--mut)' }}
+                    >
+                      Nama akun
+                    </label>
+                    <input
+                      value={editNama}
+                      onChange={(e) => setEditNama(e.target.value)}
+                      className="w-full rounded-xl border px-3 py-2 text-[14px]"
+                      style={{
+                        backgroundColor: 'var(--inp)',
+                        borderColor: 'var(--line)',
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      className="block text-[12px] mb-1"
+                      style={{ color: 'var(--mut)' }}
+                    >
+                      Jenis akun (terkunci)
+                    </label>
+                    <input
+                      readOnly
+                      disabled
+                      value={`${a.jenis} - ${JENIS[a.jenis]}`}
+                      className="w-full rounded-xl border px-3 py-2 text-[14px] opacity-70 cursor-not-allowed"
+                      style={{
+                        backgroundColor: 'var(--bg)',
+                        borderColor: 'var(--line)',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {editErr && (
+                  <div
+                    className="text-[12.5px] font-bold"
+                    style={{ color: 'var(--out)' }}
+                  >
+                    {editErr}
+                  </div>
+                )}
+
+                <div className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
+                  Hanya nomor/kode dan nama akun yang dapat diubah. Tekan{' '}
+                  <b>Simpan Daftar Akun</b> di bawah setelah selesai.
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditId(null);
+                      setEditErr('');
+                    }}
+                    className="rounded-full border px-4 py-1.5 text-[12.5px] font-bold cursor-pointer"
+                    style={{ borderColor: 'var(--line)', color: 'var(--acc)' }}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={applyEdit}
+                    className="flex-1 rounded-full py-1.5 text-[12.5px] font-bold cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--acc)',
+                      color: 'var(--onacc)',
+                    }}
+                  >
+                    Terapkan Perubahan
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <select
-                  value={a.pemilik || 'all'}
-                  onChange={(e) => {
-                    const nextP = e.target.value as Pemilik;
-                    setDraftAkun((prev) =>
-                      prev.map((x) => (x.id === a.id ? { ...x, pemilik: nextP } : x))
-                    );
-                  }}
-                  className="rounded-lg border px-2 py-1 text-[12px]"
-                  style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
-                >
-                  <option value="all">Gabungan</option>
-                  <option value="A">{uName(S, 'A')}</option>
-                  <option value="B">{uName(S, 'B')}</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(a.id)}
-                  className="rounded-full border px-2.5 py-1 text-[12px] font-bold cursor-pointer"
-                  style={{ borderColor: 'var(--line)', color: 'var(--out)' }}
-                >
-                  Hapus
-                </button>
+            ) : (
+              <div
+                key={a.id}
+                className="flex justify-between items-center gap-2 py-2.5 first:pt-1 last:pb-1"
+                style={{ borderColor: 'var(--line)' }}
+              >
+                <div className="min-w-0">
+                  <div className="text-[14px] font-bold truncate">
+                    {lbl(a)}{' '}
+                    <span
+                      className="text-[12px] font-normal"
+                      style={{ color: 'var(--mut)' }}
+                    >
+                      · {pemilikLabel(S, a.pemilik)}
+                    </span>
+                  </div>
+                  <div className="text-[12px]" style={{ color: 'var(--mut)' }}>
+                    {JENIS[a.jenis]} · saldo awal {fmt(a.awal)}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <select
+                    value={a.pemilik || 'all'}
+                    onChange={(e) => {
+                      const nextP = e.target.value as Pemilik;
+                      setDraftAkun((prev) =>
+                        prev.map((x) =>
+                          x.id === a.id ? { ...x, pemilik: nextP } : x
+                        )
+                      );
+                    }}
+                    className="rounded-lg border px-2 py-1 text-[12px]"
+                    style={{
+                      backgroundColor: 'var(--inp)',
+                      borderColor: 'var(--line)',
+                    }}
+                  >
+                    <option value="all">Gabungan</option>
+                    <option value="A">{uName(S, 'A')}</option>
+                    <option value="B">{uName(S, 'B')}</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => startEdit(a)}
+                    className="rounded-full border px-2.5 py-1 text-[12px] font-bold cursor-pointer"
+                    style={{ borderColor: 'var(--line)', color: 'var(--acc)' }}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(a.id)}
+                    className="rounded-full border px-2.5 py-1 text-[12px] font-bold cursor-pointer"
+                    style={{ borderColor: 'var(--line)', color: 'var(--out)' }}
+                  >
+                    Hapus
+                  </button>
+                </div>
               </div>
-            </div>
-          ))
+            )
+          )
         ) : (
           <p className="m-0 text-[13px]" style={{ color: 'var(--mut)' }}>
             Belum ada akun.
@@ -391,7 +585,7 @@ export const AkunModal: React.FC<{
 
       <button
         type="button"
-        onClick={() => onSaveAkunList(draftAkun, draftSeq)}
+        onClick={() => onSaveAkunList(sortAkunByKode(draftAkun), draftSeq)}
         className="w-full rounded-full py-3 font-bold text-[15px] cursor-pointer"
         style={{ backgroundColor: 'var(--acc)', color: 'var(--onacc)' }}
       >
@@ -893,6 +1087,7 @@ export const ExportModal: React.FC<{
     ['bn', 'Laporan Beban'],
     ['anggaran', 'Laporan Anggaran'],
     ['tabungan', 'Tabungan Bersama & Wishlist'],
+    ['wishlist', 'Wishlist Per User (A & B)'],
   ];
 
   const allSelected = sel.length === opts.length;
@@ -995,10 +1190,10 @@ export const ExportModal: React.FC<{
         style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
       >
         <div className="text-[13px] font-bold mb-1">
-          File Google Drive / Apps Script
+          File Google Spreadsheet / Apps Script
         </div>
         <p className="text-[11.5px] mt-0 mb-2.5" style={{ color: 'var(--mut)' }}>
-          Unduh file <b>index.html</b> dan <b>Kode.gs</b> untuk diunggah ke Google Apps Script di Google Drive.
+          Unduh file <b>index.html</b> dan <b>Kode.gs</b> untuk diunggah ke Google Spreadsheet (Ekstensi → Apps Script) atau Google Drive.
         </p>
         <div className="grid grid-cols-2 gap-2">
           <a
@@ -1266,7 +1461,7 @@ export const FlowHPModal: React.FC<{
   );
 };
 
-/* 10. Popup Tambah / Edit Barang Wishlist */
+/* 10. Popup Tambah / Edit Target Wishlist Bersama (Tabungan Bersama) */
 export const AddWishlistModal: React.FC<{
   editItem?: WishlistItem | null;
   onSave: (nama: string, target: number, ket: string, editId?: number) => void;
@@ -1284,7 +1479,7 @@ export const AddWishlistModal: React.FC<{
     const cleanName = nama.trim();
     const targetVal = parseDigits(targetDigits);
     if (!cleanName || targetVal <= 0) {
-      setErr('Nama barang dan target nominal wajib diisi.');
+      setErr('Nama target dan nominal wajib diisi.');
       return;
     }
     onSave(cleanName, targetVal, ket.trim(), editItem?.id);
@@ -1294,7 +1489,7 @@ export const AddWishlistModal: React.FC<{
   return (
     <div data-lenis-prevent>
       <ModalHeader
-        title={editItem ? 'Edit Barang Wishlist' : 'Tambah Barang Wishlist'}
+        title={editItem ? 'Edit Target Wishlist Bersama' : 'Tambah Target Wishlist Bersama'}
         onClose={onClose}
       />
       <form
@@ -1303,12 +1498,12 @@ export const AddWishlistModal: React.FC<{
         style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
       >
         <label className="block text-[12.5px] mb-1" style={{ color: 'var(--mut)' }}>
-          Nama Barang / Target
+          Nama Target Bersama
         </label>
         <input
           value={nama}
           onChange={(e) => setNama(e.target.value)}
-          placeholder="Contoh: Laptop / Motor / Dana Darurat"
+          placeholder="Contoh: Dana Darurat / Liburan / Rumah"
           autoFocus
           className="w-full rounded-xl border px-3 py-2.5 text-[14px] mb-3"
           style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
@@ -1346,6 +1541,159 @@ export const AddWishlistModal: React.FC<{
           style={{ backgroundColor: 'var(--acc)', color: 'var(--onacc)' }}
         >
           {editItem ? 'Simpan Perubahan' : 'Simpan Target Wishlist'}
+        </button>
+      </form>
+    </div>
+  );
+};
+
+/* 11. Popup Tambah / Edit Barang Wishlist Per User */
+export const AddUserWishlistModal: React.FC<{
+  S: FinanceState;
+  activeUser: UserKey;
+  editItem?: UserWishlistItem | null;
+  onSave: (payload: {
+    user: UserKey;
+    nama: string;
+    link: string;
+    target: number;
+    ket: string;
+    editId?: number;
+  }) => void;
+  onClose: () => void;
+}> = ({ S, activeUser, editItem = null, onSave, onClose }) => {
+  const owner: UserKey = activeUser;
+  const [nama, setNama] = useState(editItem?.nama || '');
+  const [link, setLink] = useState(editItem?.link || '');
+  const [targetDigits, setTargetDigits] = useState(
+    editItem ? String(Math.round(editItem.target)) : ''
+  );
+  const [ket, setKet] = useState(editItem?.ket || '');
+  const [err, setErr] = useState('');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = nama.trim();
+    const targetVal = parseDigits(targetDigits);
+    if (!cleanName || targetVal <= 0) {
+      setErr('Nama barang dan nominal wajib diisi.');
+      return;
+    }
+    const urlCheck = normalizeSafeWishlistUrl(link);
+    if (!urlCheck.ok) {
+      setErr('Link barang tidak valid. Gunakan tautan http:// atau https:// yang benar.');
+      return;
+    }
+    onSave({
+      user: owner,
+      nama: cleanName,
+      link: urlCheck.url,
+      target: targetVal,
+      ket: ket.trim(),
+      editId: editItem?.id,
+    });
+    onClose();
+  };
+
+  return (
+    <div data-lenis-prevent>
+      <ModalHeader
+        title={editItem ? 'Edit Barang Wishlist' : 'Tambah Barang Wishlist'}
+        onClose={onClose}
+      />
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-3xl border p-4 space-y-3"
+        style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
+      >
+        <div
+          className="rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2"
+          style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--line)' }}
+        >
+          <div>
+            <div className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
+              Pemilik Wishlist
+            </div>
+            <div className="text-[14px] font-bold" style={{ color: 'var(--acc)' }}>
+              {uName(S, owner)}
+            </div>
+          </div>
+          <span
+            className="rounded-lg px-2.5 py-1 text-[11.5px] font-bold"
+            style={{ backgroundColor: 'var(--hero)', color: 'var(--gold)' }}
+          >
+            Khusus Akun Anda
+          </span>
+        </div>
+
+        <div>
+          <label className="block text-[12.5px] mb-1" style={{ color: 'var(--mut)' }}>
+            Nama Barang
+          </label>
+          <input
+            value={nama}
+            onChange={(e) => setNama(e.target.value)}
+            placeholder="Contoh: Sepatu Lari / Monitor / Blender"
+            autoFocus
+            className="w-full rounded-xl border px-3 py-2.5 text-[14px]"
+            style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+          />
+        </div>
+
+        <div>
+          <label className="block text-[12.5px] mb-1" style={{ color: 'var(--mut)' }}>
+            Link Barang
+          </label>
+          <input
+            type="text"
+            inputMode="url"
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            placeholder="https://tokopedia.com/... atau shopee.co.id/..."
+            className="w-full rounded-xl border px-3 py-2.5 text-[14px]"
+            style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+          />
+          <div className="text-[11.5px] mt-1" style={{ color: 'var(--mut)' }}>
+            Tempel tautan produk toko online (opsional).
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-[12.5px] mb-1" style={{ color: 'var(--mut)' }}>
+            Nominal (Rp)
+          </label>
+          <NumericInput
+            value={targetDigits}
+            onChangeDigits={setTargetDigits}
+            placeholder="Contoh: 1.500.000"
+          />
+        </div>
+
+        <div>
+          <label className="block text-[12.5px] mb-1" style={{ color: 'var(--mut)' }}>
+            Catatan (Opsional)
+          </label>
+          <input
+            value={ket}
+            onChange={(e) => setKet(e.target.value)}
+            placeholder="Varian, warna, atau catatan singkat"
+            className="w-full rounded-xl border px-3 py-2.5 text-[14px]"
+            style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+          />
+        </div>
+
+        {err && (
+          <div className="text-[13px] font-bold" style={{ color: 'var(--out)' }}>
+            {err}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          className="w-full rounded-full py-3 font-bold text-[14.5px] cursor-pointer"
+          style={{ backgroundColor: 'var(--acc)', color: 'var(--onacc)' }}
+        >
+          {editItem ? 'Simpan Perubahan' : `Simpan ke Wishlist ${uName(S, owner)}`}
         </button>
       </form>
     </div>

@@ -584,7 +584,7 @@ export const HutangPiutangView: React.FC<HutangPiutangViewProps> = ({
           </div>
 
           <div
-            className="rounded-3xl p-4 mb-3.5 shadow-[0_10px_24px_rgba(16,32,61,0.18)] grid grid-cols-2 gap-3 moving-border-hero"
+            className="rounded-3xl p-4 mb-3.5 shadow-[0_10px_24px_rgba(16,32,61,0.18)] grid grid-cols-2 gap-3"
             style={{ background: 'var(--herog)', color: 'var(--ht)' }}
           >
             <div>
@@ -786,7 +786,7 @@ export const DaftarHPView: React.FC<DaftarHPViewProps> = ({
 
       {dl.f === 'open' && (
         <div
-          className="rounded-3xl p-4 mb-3.5 shadow-[0_10px_24px_rgba(16,32,61,0.18)] moving-border-hero"
+          className="rounded-3xl p-4 mb-3.5 shadow-[0_10px_24px_rgba(16,32,61,0.18)]"
           style={{ background: 'var(--herog)', color: 'var(--ht)' }}
         >
           <div className="text-[13px] opacity-80">
@@ -981,7 +981,7 @@ export const BebanView: React.FC<BebanViewProps> = ({
       </MotionCard>
 
       <div
-        className="rounded-3xl p-4 mb-3.5 shadow-[0_10px_24px_rgba(16,32,61,0.18)] moving-border-hero"
+        className="rounded-3xl p-4 mb-3.5 shadow-[0_10px_24px_rgba(16,32,61,0.18)]"
         style={{ background: 'var(--herog)', color: 'var(--ht)' }}
       >
         <div className="text-[13px] opacity-80">

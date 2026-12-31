@@ -71,8 +71,17 @@ export const addDays = (s: string, n: number): string => {
   return d.toISOString().slice(0, 10);
 };
 
-export const byKode = (a: Akun, b: Akun): number =>
-  a.kode.localeCompare(b.kode, 'id', { numeric: true });
+export const byKode = (a: Akun, b: Akun): number => {
+  const ka = String(a.kode || '').trim();
+  const kb = String(b.kode || '').trim();
+  return (
+    ka.localeCompare(kb, 'id', { numeric: true, sensitivity: 'base' }) ||
+    ka.length - kb.length ||
+    a.id - b.id
+  );
+};
+
+export const sortAkunByKode = (list: Akun[]): Akun[] => [...list].sort(byKode);
 
 export const lbl = (a: Akun): string => `[${a.kode}] ${a.nama}`;
 
@@ -125,7 +134,9 @@ export function createDefaultState(): FinanceState {
     orang: [],
     trx: [],
     pins: [],
+    pinsU: { A: [], B: [] },
     wishlist: [],
+    userWishlist: [],
     templates: [],
     seq: 20,
     users: { A: 'User A', B: 'User B' },
@@ -182,10 +193,12 @@ export function loadState(): FinanceState {
   if (!raw || !Array.isArray(raw.akun)) {
     return createDefaultState();
   }
-  const akun: Akun[] = raw.akun.map((a) => ({
-    ...a,
-    pemilik: a.pemilik || 'all',
-  }));
+  const akun: Akun[] = sortAkunByKode(
+    raw.akun.map((a) => ({
+      ...a,
+      pemilik: a.pemilik || 'all',
+    }))
+  );
   const trx: Trx[] = Array.isArray(raw.trx)
     ? raw.trx.map((t) => ({
         ...t,
@@ -238,7 +251,39 @@ export function loadState(): FinanceState {
       : [],
     trx,
     pins: Array.isArray(raw.pins) ? raw.pins.filter((id) => akun.some((a) => a.id === id)) : [],
-    wishlist: Array.isArray(raw.wishlist) ? raw.wishlist : [],
+    pinsU: (() => {
+      const legacyPins = Array.isArray(raw.pins)
+        ? raw.pins.filter((id) => akun.some((a) => a.id === id))
+        : [];
+      const rawPinsU =
+        raw.pinsU && typeof raw.pinsU === 'object' ? raw.pinsU : null;
+      const filterIds = (arr: unknown) =>
+        (Array.isArray(arr) ? arr : legacyPins).filter((id): id is number =>
+          akun.some((a) => a.id === id)
+        );
+      return {
+        A: filterIds(rawPinsU?.A),
+        B: filterIds(rawPinsU?.B),
+      };
+    })(),
+    wishlist: Array.isArray(raw.wishlist)
+      ? raw.wishlist.map((w) => ({
+          id: Number(w.id) || 0,
+          nama: String(w.nama || ''),
+          target: Number(w.target) || 0,
+          ket: typeof w.ket === 'string' ? w.ket : '',
+        }))
+      : [],
+    userWishlist: Array.isArray(raw.userWishlist)
+      ? raw.userWishlist.map((w) => ({
+          id: Number(w.id) || 0,
+          user: w.user === 'B' ? 'B' : 'A',
+          nama: String(w.nama || ''),
+          link: typeof w.link === 'string' ? w.link : '',
+          target: Number(w.target) || 0,
+          ket: typeof w.ket === 'string' ? w.ket : '',
+        }))
+      : [],
     templates: Array.isArray(raw.templates) ? raw.templates : [],
     seq: typeof raw.seq === 'number' ? raw.seq : 20,
     users: raw.users || { A: 'User A', B: 'User B' },
@@ -562,12 +607,31 @@ export function invs(
   return Object.values(M);
 }
 
-export function totalTabunganBersama(S: FinanceState): number {
-  if (!S.krit.tabungan.length) return 0;
-  return S.krit.tabungan
+export function tabunganUserBreakdown(S: FinanceState): {
+  A: number;
+  B: number;
+  saldoAwal: number;
+  total: number;
+} {
+  if (!S.krit.tabungan.length) {
+    return { A: 0, B: 0, saldoAwal: 0, total: 0 };
+  }
+  const accs = S.krit.tabungan
     .map((id) => getAkun(S, id))
-    .filter((a): a is Akun => Boolean(a))
-    .reduce((s, a) => s + ledger(S, a.id, 'all').saldo, 0);
+    .filter((a): a is Akun => Boolean(a));
+  let A = 0;
+  let B = 0;
+  let saldoAwal = 0;
+  accs.forEach((a) => {
+    A += ledger(S, a.id, 'A').saldo;
+    B += ledger(S, a.id, 'B').saldo;
+    saldoAwal += a.awal || 0;
+  });
+  return { A, B, saldoAwal, total: A + B + saldoAwal };
+}
+
+export function totalTabunganBersama(S: FinanceState): number {
+  return tabunganUserBreakdown(S).total;
 }
 
 export function nextNo(S: FinanceState, k: 'h' | 'p', d: string): string {
@@ -831,6 +895,36 @@ export function processDueAutoDebits(
 
 export function createQuickNoteId(seq: number): number {
   return Math.max(seq + 1, Date.now());
+}
+
+export function normalizeSafeWishlistUrl(raw: string): { ok: boolean; url: string } {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { ok: true, url: '' };
+  if (/\s/.test(trimmed)) return { ok: false, url: '' };
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, url: '' };
+    }
+    if (!parsed.hostname || (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost')) {
+      return { ok: false, url: '' };
+    }
+    return { ok: true, url: parsed.toString() };
+  } catch {
+    return { ok: false, url: '' };
+  }
+}
+
+export function formatWishlistHost(raw: string): string {
+  const res = normalizeSafeWishlistUrl(raw);
+  if (!res.ok || !res.url) return '';
+  try {
+    return new URL(res.url).hostname.replace(/^www\./i, '');
+  } catch {
+    return res.url;
+  }
 }
 
 export type { QuickNote };
@@ -1178,7 +1272,8 @@ export type ExportReportKey =
   | 'hp'
   | 'bn'
   | 'anggaran'
-  | 'tabungan';
+  | 'tabungan'
+  | 'wishlist';
 
 export const ALL_EXPORT_KEYS: ExportReportKey[] = [
   'trx',
@@ -1190,6 +1285,7 @@ export const ALL_EXPORT_KEYS: ExportReportKey[] = [
   'bn',
   'anggaran',
   'tabungan',
+  'wishlist',
 ];
 
 export function exportToExcel(
@@ -1536,30 +1632,60 @@ export function exportToExcel(
 
   // 9. Tabungan Bersama & Wishlist
   if (selected.includes('tabungan')) {
-    const totTab = totalTabunganBersama(S);
+    const tabStat = tabunganUserBreakdown(S);
+    const totTab = tabStat.total;
     const tabAccs = S.krit.tabungan
       .map((id) => getAkun(S, id))
       .filter((a): a is Akun => Boolean(a))
       .sort(byKode);
     const r: (string | number)[][] = [
       ['TABUNGAN BERSAMA'],
-      ['Kode', 'Nama Akun', 'Pemilik', 'Saldo'],
+      ['Kode', 'Nama Akun', 'Pemilik', `Tabungan ${nameA}`, `Tabungan ${nameB}`, 'Saldo Awal', 'Total Saldo'],
     ];
     tabAccs.forEach((a) => {
-      r.push([a.kode, a.nama, pemilikLabel(S, a.pemilik), ledger(S, a.id, 'all').saldo]);
+      const sA = ledger(S, a.id, 'A').saldo;
+      const sB = ledger(S, a.id, 'B').saldo;
+      const sAwal = a.awal || 0;
+      r.push([a.kode, a.nama, pemilikLabel(S, a.pemilik), sA, sB, sAwal, sA + sB + sAwal]);
     });
-    r.push(['', 'Total Tabungan Bersama', '', totTab]);
+    r.push(['', 'Total Tabungan Bersama', '', tabStat.A, tabStat.B, tabStat.saldoAwal, totTab]);
     r.push([]);
-    r.push(['TARGET WISHLIST']);
+    r.push(['TARGET WISHLIST BERSAMA']);
     r.push(['Nama Target', 'Target Nominal', 'Sudah Tercapai', 'Kekurangan', 'Progres (%)', 'Keterangan']);
     S.wishlist.forEach((w) => {
       const target = Math.max(1, Number(w.target) || 0);
       const tercapai = Math.min(totTab, target);
       const kurang = Math.max(0, target - totTab);
       const pct = Math.min(100, Math.max(0, (totTab / target) * 100));
-      r.push([w.nama, target, tercapai, kurang, Number(pct.toFixed(1)), w.ket || '']);
+      r.push([
+        w.nama,
+        target,
+        tercapai,
+        kurang,
+        Number(pct.toFixed(1)),
+        w.ket || '',
+      ]);
     });
     add('Tabungan & Wishlist', r);
+  }
+
+  // 10. Wishlist Per User (User A & User B)
+  if (selected.includes('wishlist')) {
+    const r: (string | number)[][] = [
+      ['WISHLIST PER USER'],
+      ['User', 'Nama Barang', 'Link Barang', 'Nominal', 'Catatan'],
+    ];
+    (['A', 'B'] as const).forEach((u) => {
+      const list = (S.userWishlist || []).filter((w) => (w.user || 'A') === u);
+      list.forEach((w) => {
+        r.push([uName(S, u), w.nama, w.link || '', Number(w.target) || 0, w.ket || '']);
+      });
+      const sub = list.reduce((s, w) => s + (Number(w.target) || 0), 0);
+      r.push([`Total ${uName(S, u)}`, `${list.length} barang`, '', sub, '']);
+    });
+    const grand = (S.userWishlist || []).reduce((s, w) => s + (Number(w.target) || 0), 0);
+    r.push(['TOTAL GABUNGAN', `${(S.userWishlist || []).length} barang`, '', grand, '']);
+    add('Wishlist Per User', r);
   }
 
   const baseName = fileLabel || 'Laporan-Keuangan-Lengkap';

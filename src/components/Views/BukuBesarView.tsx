@@ -1,13 +1,13 @@
 import React from 'react';
 import type { FinanceState, LapMode } from '../../types/finance';
 import {
-  byKode,
   fmt,
   JENIS,
   lbl,
   ledger,
   pemilikLabel,
   rp,
+  sortAkunByKode,
   tgl,
   uName,
 } from '../../utils/accounting';
@@ -29,7 +29,7 @@ export const BukuBesarView: React.FC<BukuBesarViewProps> = ({ S, lapMode }) => {
     );
   }
 
-  const sorted = [...S.akun].sort((a, b) => a.jenis - b.jenis || byKode(a, b));
+  const sorted = sortAkunByKode(S.akun);
 
   return (
     <NominalAnimScope scope={lapMode}>

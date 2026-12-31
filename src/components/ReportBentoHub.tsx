@@ -152,15 +152,7 @@ export const ReportBentoHub: React.FC<ReportBentoHubProps> = ({
                     }}
                     whileHover={{ y: -2 }}
                     whileTap={{ scale: 0.97 }}
-                    className={`moving-border-tile ${
-                      idx % 4 === 1
-                        ? 'moving-border-delay-1'
-                        : idx % 4 === 2
-                          ? 'moving-border-delay-2'
-                          : idx % 4 === 3
-                            ? 'moving-border-delay-3'
-                            : ''
-                    } text-center rounded-[22px] p-4 border shadow-[0_12px_28px_rgba(8,16,34,0.22)] cursor-pointer flex flex-col items-center justify-center gap-2.5 min-h-[110px] transition-colors`}
+                    className="text-center rounded-[22px] p-4 border shadow-[0_12px_28px_rgba(8,16,34,0.22)] cursor-pointer flex flex-col items-center justify-center gap-2.5 min-h-[110px] transition-colors"
                     style={{
                       backgroundColor: 'var(--card)',
                       borderColor: isActive ? 'var(--gold)' : 'var(--line)',

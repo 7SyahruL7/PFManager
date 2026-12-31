@@ -1,18 +1,37 @@
 /**
  * Personal Financial Manager — Google Apps Script (Kode.gs)
  *
- * Cara pasang di Google Drive / Google Apps Script:
- * 1. Buka Google Drive -> Baru -> Lainnya -> Google Apps Script (atau script.google.com).
- * 2. Salin isi file ini ke file "Kode.gs" di editor Apps Script.
+ * Cara pasang di Google Spreadsheet / Google Drive:
+ * 1. Buka Google Spreadsheet -> menu Ekstensi -> Apps Script (atau script.google.com).
+ * 2. Salin seluruh isi file ini ke file "Kode.gs" di editor Apps Script.
  * 3. Buat file HTML baru (+ -> HTML) bernama "index" (tanpa .html), lalu tempel seluruh isi file index.html.
- * 4. Klik Terapkan (Deploy) -> Deployment baru -> Aplikasi Web (Web app).
- *    - Jalankan sebagai: Saya (Me)
- *    - Yang memiliki akses: Hanya saya (Only myself) atau sesuai kebutuhan.
- * 5. Buka URL Web App yang diberikan! Semua data otomatis tersimpan di Google Drive (PFM_Database.json).
+ * 4. Simpan, lalu:
+ *    - Untuk buka dari dalam Spreadsheet: muat ulang Spreadsheet, lalu klik menu "Keuangan" -> "Buka Aplikasi Keuangan".
+ *    - Atau untuk akses lewat link Web App: klik Terapkan (Deploy) -> Deployment baru -> Aplikasi Web (Web app).
+ *      Jalankan sebagai: Saya (Me), Yang memiliki akses: Hanya saya / sesuai kebutuhan.
+ * 5. Semua data otomatis tersimpan di Google Drive (PFM_Database.json).
  */
 
 var PFM_DRIVE_FILENAME = 'PFM_Database.json';
 var PFM_PROP_KEY = 'PFM_DATA_BACKUP';
+
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('Keuangan')
+      .addItem('Buka Aplikasi Keuangan', 'bukaAplikasiKeuangan')
+      .addToUi();
+  } catch (e) {
+    // Diabaikan jika dijalankan sebagai Web App standalone (bukan container-bound Spreadsheet)
+  }
+}
+
+function bukaAplikasiKeuangan() {
+  var html = HtmlService.createHtmlOutputFromFile('index')
+    .setWidth(1160)
+    .setHeight(760);
+  SpreadsheetApp.getUi().showModalDialog(html, 'Personal Financial Manager');
+}
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('index')

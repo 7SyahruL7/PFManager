@@ -353,7 +353,7 @@ export const MotionCard: React.FC<MotionCardProps> = ({
         borderColor: 'var(--line)',
         ...style,
       }}
-      className={`atelier-card ${glowBorder ? 'moving-border-card' : ''} p-4 sm:p-5 mb-3.5 transition-shadow ${
+      className={`atelier-card p-4 sm:p-5 mb-3.5 transition-shadow ${
         onClick ? 'cursor-pointer' : ''
       } ${className}`}
     >

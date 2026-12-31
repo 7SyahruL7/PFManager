@@ -1,0 +1,463 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Helper Functions ----------
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidJoinCode(code) {
+      return code is string
+        && code.size() >= 6
+        && code.size() <= 20
+        && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts == request.time;
+    }
+
+    function isNumber(v) {
+      return v is int || v is float;
+    }
+
+    function isBoundedStr(v, minLen, maxLen) {
+      return v is string && v.size() >= minLen && v.size() <= maxLen;
+    }
+
+    function isUserKey(u) {
+      return u in ['A', 'B'];
+    }
+
+    function isPemilik(p) {
+      return p in ['all', 'A', 'B'];
+    }
+
+    function isMember(workspaceId) {
+      return isVerifiedUser()
+        && isValidId(workspaceId)
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid));
+    }
+
+    function isOwner(workspaceId) {
+      return isVerifiedUser()
+        && isValidId(workspaceId)
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid;
+    }
+
+    // ---------- Entity Schema Validators ----------
+
+    function isValidUserPrivate(d) {
+      return d.keys().hasAll(['uid', 'email', 'workspaceId', 'preferredUserKey', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'workspaceId', 'preferredUserKey', 'updatedAt'])
+        && isValidId(d.uid)
+        && isBoundedStr(d.email, 3, 200)
+        && isValidId(d.workspaceId)
+        && isUserKey(d.preferredUserKey)
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidJoinCodeDoc(d) {
+      return d.keys().hasAll(['code', 'workspaceId', 'ownerUid', 'createdAt'])
+        && d.keys().hasOnly(['code', 'workspaceId', 'ownerUid', 'createdAt'])
+        && isValidJoinCode(d.code)
+        && isValidId(d.workspaceId)
+        && isValidId(d.ownerUid)
+        && isValidTimestamp(d.createdAt);
+    }
+
+    function isValidUsersMap(u) {
+      return u is map
+        && u.keys().hasAll(['A', 'B'])
+        && u.keys().hasOnly(['A', 'B'])
+        && isBoundedStr(u.A, 1, 60)
+        && isBoundedStr(u.B, 1, 60);
+    }
+
+    function isValidPinsU(p) {
+      return p is map
+        && p.keys().hasAll(['A', 'B'])
+        && p.keys().hasOnly(['A', 'B'])
+        && p.A is list && p.A.size() <= 200
+        && p.B is list && p.B.size() <= 200;
+    }
+
+    function isValidKrit(k) {
+      return k is map
+        && k.keys().hasAll(['kas', 'hutang', 'piutang', 'tabungan', 'anggaran'])
+        && k.keys().hasOnly(['kas', 'hutang', 'piutang', 'tabungan', 'anggaran'])
+        && k.kas is list && k.kas.size() <= 200
+        && k.hutang is list && k.hutang.size() <= 200
+        && k.piutang is list && k.piutang.size() <= 200
+        && k.tabungan is list && k.tabungan.size() <= 200
+        && k.anggaran is list && k.anggaran.size() <= 200;
+    }
+
+    function isValidWorkspace(d) {
+      return d.keys().hasAll(['ownerUid', 'name', 'joinCode', 'seq', 'users', 'pins', 'pinsU', 'krit', 'anggaran', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ownerUid', 'name', 'joinCode', 'seq', 'users', 'pins', 'pinsU', 'krit', 'anggaran', 'createdAt', 'updatedAt'])
+        && isValidId(d.ownerUid)
+        && isBoundedStr(d.name, 1, 100)
+        && isValidJoinCode(d.joinCode)
+        && isNumber(d.seq) && d.seq >= 0
+        && isValidUsersMap(d.users)
+        && d.pins is list && d.pins.size() <= 200
+        && isValidPinsU(d.pinsU)
+        && isValidKrit(d.krit)
+        && d.anggaran is map && d.anggaran.size() <= 200
+        && d.createdAt is timestamp
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidMember(d) {
+      return d.keys().hasAll(['uid', 'role', 'userKey', 'joinCode', 'joinedAt'])
+        && d.keys().hasOnly(['uid', 'role', 'userKey', 'joinCode', 'joinedAt'])
+        && isValidId(d.uid)
+        && d.role in ['owner', 'member']
+        && isUserKey(d.userKey)
+        && isValidJoinCode(d.joinCode)
+        && d.joinedAt is timestamp;
+    }
+
+    function isValidAkun(d) {
+      return d.keys().hasAll(['id', 'kode', 'nama', 'jenis', 'awal', 'pemilik', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'kode', 'nama', 'jenis', 'awal', 'pemilik', 'updatedAt'])
+        && isNumber(d.id) && d.id >= 0
+        && isBoundedStr(d.kode, 1, 32)
+        && isBoundedStr(d.nama, 1, 120)
+        && (d.jenis is int && d.jenis >= 1 && d.jenis <= 5)
+        && isNumber(d.awal)
+        && isPemilik(d.pemilik)
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidOrang(d) {
+      return d.keys().hasAll(['id', 'nama', 'pemilik', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'nama', 'pemilik', 'updatedAt'])
+        && isNumber(d.id) && d.id >= 0
+        && isBoundedStr(d.nama, 1, 120)
+        && isPemilik(d.pemilik)
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidTrx(d) {
+      return d.keys().hasAll(['id', 'tgl', 'ket', 'jenis', 'user', 'no', 'ref', 'rows', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'tgl', 'ket', 'jenis', 'user', 'orang', 'no', 'inv', 'ref', 'hp', 'tf', 'rows', 'updatedAt'])
+        && isNumber(d.id) && d.id >= 0
+        && isBoundedStr(d.tgl, 8, 20)
+        && isBoundedStr(d.ket, 0, 500)
+        && d.jenis in ['u', 'h', 'p', 't', 's']
+        && isUserKey(d.user)
+        && (!('orang' in d) || d.orang == null || isNumber(d.orang))
+        && isBoundedStr(d.no, 0, 80)
+        && (!('inv' in d) || isBoundedStr(d.inv, 0, 80))
+        && isBoundedStr(d.ref, 0, 80)
+        && (!('hp' in d) || (d.hp is map && d.hp.size() <= 10))
+        && (!('tf' in d) || (d.tf is map && d.tf.size() <= 10))
+        && d.rows is list && d.rows.size() >= 1 && d.rows.size() <= 100
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidWishlist(d) {
+      return d.keys().hasAll(['id', 'nama', 'target', 'ket', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'nama', 'target', 'ket', 'updatedAt'])
+        && isNumber(d.id) && d.id >= 0
+        && isBoundedStr(d.nama, 1, 150)
+        && isNumber(d.target) && d.target >= 0
+        && isBoundedStr(d.ket, 0, 400)
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidUserWishlist(d) {
+      return d.keys().hasAll(['id', 'user', 'nama', 'link', 'target', 'ket', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'user', 'nama', 'link', 'target', 'ket', 'updatedAt'])
+        && isNumber(d.id) && d.id >= 0
+        && isUserKey(d.user)
+        && isBoundedStr(d.nama, 1, 150)
+        && isBoundedStr(d.link, 0, 600)
+        && isNumber(d.target) && d.target >= 0
+        && isBoundedStr(d.ket, 0, 400)
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidTemplate(d) {
+      return d.keys().hasAll(['id', 'user', 'nama', 'ket', 'rows', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'user', 'nama', 'ket', 'rows', 'updatedAt'])
+        && isNumber(d.id) && d.id >= 0
+        && isUserKey(d.user)
+        && isBoundedStr(d.nama, 1, 120)
+        && isBoundedStr(d.ket, 0, 400)
+        && d.rows is list && d.rows.size() <= 60
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidAutoDebit(d) {
+      return d.keys().hasAll(['id', 'nama', 'day', 'user', 'ket', 'rows', 'active', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'nama', 'freq', 'day', 'weekday', 'user', 'ket', 'rows', 'active', 'startDate', 'lastPostedDate', 'lastPostedMonth', 'updatedAt'])
+        && isNumber(d.id) && d.id >= 0
+        && isBoundedStr(d.nama, 1, 120)
+        && (!('freq' in d) || d.freq in ['daily', 'weekly', 'monthly'])
+        && isNumber(d.day) && d.day >= 1 && d.day <= 31
+        && (!('weekday' in d) || (isNumber(d.weekday) && d.weekday >= 0 && d.weekday <= 6))
+        && isUserKey(d.user)
+        && isBoundedStr(d.ket, 0, 400)
+        && d.rows is list && d.rows.size() <= 60
+        && d.active is bool
+        && (!('startDate' in d) || isBoundedStr(d.startDate, 0, 20))
+        && (!('lastPostedDate' in d) || isBoundedStr(d.lastPostedDate, 0, 20))
+        && (!('lastPostedMonth' in d) || isBoundedStr(d.lastPostedMonth, 0, 20))
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidQuickNote(d) {
+      return d.keys().hasAll(['id', 'user', 'tgl', 'ket', 'nominal', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'user', 'tgl', 'ket', 'nominal', 'createdAt', 'updatedAt'])
+        && isNumber(d.id) && d.id >= 0
+        && isUserKey(d.user)
+        && isBoundedStr(d.tgl, 8, 20)
+        && isBoundedStr(d.ket, 1, 300)
+        && isNumber(d.nominal) && d.nominal >= 0
+        && isBoundedStr(d.createdAt, 1, 40)
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    // ---------- Collection Rules ----------
+
+    // Private Google Account metadata (strict owner isolation)
+    match /users/{userId}/private/{docId} {
+      allow get: if isVerifiedUser()
+        && request.auth.uid == userId
+        && docId == 'info';
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && request.auth.uid == userId
+        && docId == 'info'
+        && isValidUserPrivate(incoming())
+        && incoming().uid == userId
+        && incoming().email == request.auth.token.email;
+      allow update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && docId == 'info'
+        && isValidUserPrivate(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == request.auth.token.email
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'workspaceId', 'preferredUserKey', 'updatedAt']);
+      allow delete: if isVerifiedUser()
+        && request.auth.uid == userId
+        && docId == 'info';
+    }
+
+    // Secret Join Code Lookup (get only, no enumeration)
+    match /joinCodes/{code} {
+      allow get: if isVerifiedUser() && isValidJoinCode(code);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidJoinCode(code)
+        && isValidJoinCodeDoc(incoming())
+        && incoming().code == code
+        && incoming().ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)).data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)).data.joinCode == code;
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidJoinCode(code)
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // Shared Financial Workspaces
+    match /workspaces/{workspaceId} {
+      allow get: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && (existing().ownerUid == request.auth.uid || isMember(workspaceId));
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && isValidTimestamp(incoming().createdAt);
+      allow update: if isMember(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (incoming().joinCode == existing().joinCode || existing().ownerUid == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'joinCode', 'seq', 'users', 'pins', 'pinsU', 'krit', 'anggaran', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && existing().ownerUid == request.auth.uid;
+
+      // Membership Master Gate
+      match /members/{memberUid} {
+        allow get: if isMember(workspaceId) && isValidId(memberUid);
+        allow list: if isMember(workspaceId);
+        allow create: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(memberUid)
+          && memberUid == request.auth.uid
+          && isValidMember(incoming())
+          && incoming().uid == memberUid
+          && isValidTimestamp(incoming().joinedAt)
+          && (
+            (
+              incoming().role == 'owner'
+              && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid
+              && incoming().joinCode == getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.joinCode
+            )
+            || (
+              incoming().role == 'member'
+              && incoming().joinCode == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.joinCode
+            )
+          );
+        allow update: if isMember(workspaceId)
+          && isValidId(memberUid)
+          && memberUid == request.auth.uid
+          && isValidMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().joinCode == existing().joinCode
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['userKey']);
+        allow delete: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(memberUid)
+          && (memberUid == request.auth.uid || isOwner(workspaceId));
+      }
+
+      // Chart of Accounts
+      match /accounts/{akunId} {
+        allow get: if isMember(workspaceId) && isValidId(akunId);
+        allow list: if isMember(workspaceId);
+        allow create: if isMember(workspaceId) && isValidId(akunId) && isValidAkun(incoming());
+        allow update: if isMember(workspaceId)
+          && isValidId(akunId)
+          && isValidAkun(incoming())
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['kode', 'nama', 'jenis', 'awal', 'pemilik', 'updatedAt']);
+        allow delete: if isMember(workspaceId) && isValidId(akunId);
+      }
+
+      // Contacts (Hutang / Piutang)
+      match /contacts/{orangId} {
+        allow get: if isMember(workspaceId) && isValidId(orangId);
+        allow list: if isMember(workspaceId);
+        allow create: if isMember(workspaceId) && isValidId(orangId) && isValidOrang(incoming());
+        allow update: if isMember(workspaceId)
+          && isValidId(orangId)
+          && isValidOrang(incoming())
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'pemilik', 'updatedAt']);
+        allow delete: if isMember(workspaceId) && isValidId(orangId);
+      }
+
+      // Double-entry Transactions
+      match /transactions/{trxId} {
+        allow get: if isMember(workspaceId) && isValidId(trxId);
+        allow list: if isMember(workspaceId);
+        allow create: if isMember(workspaceId) && isValidId(trxId) && isValidTrx(incoming());
+        allow update: if isMember(workspaceId)
+          && isValidId(trxId)
+          && isValidTrx(incoming())
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tgl', 'ket', 'jenis', 'user', 'orang', 'no', 'inv', 'ref', 'hp', 'tf', 'rows', 'updatedAt'
+          ]);
+        allow delete: if isMember(workspaceId) && isValidId(trxId);
+      }
+
+      // Shared Savings Wishlist
+      match /wishlist/{wishId} {
+        allow get: if isMember(workspaceId) && isValidId(wishId);
+        allow list: if isMember(workspaceId);
+        allow create: if isMember(workspaceId) && isValidId(wishId) && isValidWishlist(incoming());
+        allow update: if isMember(workspaceId)
+          && isValidId(wishId)
+          && isValidWishlist(incoming())
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'target', 'ket', 'updatedAt']);
+        allow delete: if isMember(workspaceId) && isValidId(wishId);
+      }
+
+      // Per-User Wishlist
+      match /userWishlist/{wishId} {
+        allow get: if isMember(workspaceId) && isValidId(wishId);
+        allow list: if isMember(workspaceId);
+        allow create: if isMember(workspaceId) && isValidId(wishId) && isValidUserWishlist(incoming());
+        allow update: if isMember(workspaceId)
+          && isValidId(wishId)
+          && isValidUserWishlist(incoming())
+          && incoming().id == existing().id
+          && incoming().user == existing().user
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'link', 'target', 'ket', 'updatedAt']);
+        allow delete: if isMember(workspaceId) && isValidId(wishId);
+      }
+
+      // Transaction Templates
+      match /templates/{tplId} {
+        allow get: if isMember(workspaceId) && isValidId(tplId);
+        allow list: if isMember(workspaceId);
+        allow create: if isMember(workspaceId) && isValidId(tplId) && isValidTemplate(incoming());
+        allow update: if isMember(workspaceId)
+          && isValidId(tplId)
+          && isValidTemplate(incoming())
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['user', 'nama', 'ket', 'rows', 'updatedAt']);
+        allow delete: if isMember(workspaceId) && isValidId(tplId);
+      }
+
+      // Auto-Debit Rules
+      match /autoDebits/{ruleId} {
+        allow get: if isMember(workspaceId) && isValidId(ruleId);
+        allow list: if isMember(workspaceId);
+        allow create: if isMember(workspaceId) && isValidId(ruleId) && isValidAutoDebit(incoming());
+        allow update: if isMember(workspaceId)
+          && isValidId(ruleId)
+          && isValidAutoDebit(incoming())
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'nama', 'freq', 'day', 'weekday', 'user', 'ket', 'rows', 'active', 'startDate', 'lastPostedDate', 'lastPostedMonth', 'updatedAt'
+          ]);
+        allow delete: if isMember(workspaceId) && isValidId(ruleId);
+      }
+
+      // Quick Expense Notes
+      match /quickNotes/{noteId} {
+        allow get: if isMember(workspaceId) && isValidId(noteId);
+        allow list: if isMember(workspaceId);
+        allow create: if isMember(workspaceId) && isValidId(noteId) && isValidQuickNote(incoming());
+        allow update: if isMember(workspaceId)
+          && isValidId(noteId)
+          && isValidQuickNote(incoming())
+          && incoming().id == existing().id
+          && incoming().diff(existing()).affectedKeys().hasOnly(['user', 'tgl', 'ket', 'nominal', 'createdAt', 'updatedAt']);
+        allow delete: if isMember(workspaceId) && isValidId(noteId);
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowDownLeft, ArrowUpRight, BarChart3, CalendarClock, PiggyBank, Search, Target } from 'lucide-react';
-import type { FinanceState, Kriteria, PeriodRange, Trx, UserFilter, ViewName } from '../../types/finance';
+import { ArrowDownLeft, ArrowUpRight, Search } from 'lucide-react';
+import type { FinanceState, Kriteria, PeriodRange, Trx, UserFilter, UserKey } from '../../types/finance';
 import {
   addDays,
   fmt,
@@ -12,7 +12,6 @@ import {
   ledger,
   matchUser,
   mk,
-  netw,
   pemilikLabel,
   r2,
   rp,
@@ -20,21 +19,19 @@ import {
   tgl,
   uName,
 } from '../../utils/accounting';
-import { AmbientIconLoop, AnimNominal, FeatureLottieAnim, MotionCard, NominalAnimScope, ScrollRevealWords } from '../Animations';
+import { AmbientIconLoop, AnimNominal, MotionCard, NominalAnimScope, ScrollRevealWords } from '../Animations';
 
 interface HomeViewProps {
   S: FinanceState;
+  activeUser: UserKey;
   homeSheet: UserFilter;
   setHomeSheet: (u: UserFilter) => void;
   per: PeriodRange;
   setPer: (p: PeriodRange) => void;
   setPerPreset: (k: 'w' | 'm' | 'l' | 'y') => void;
-  onNavigate: (v: ViewName) => void;
-  onOpenReportHub: () => void;
-  onOpenAutoDebit?: () => void;
   onOpenKrit: (g: keyof Kriteria) => void;
-  onOpenPinModal: () => void;
-  onTogglePin: (id: number) => void;
+  onOpenPinModal: (sheet: UserKey) => void;
+  onTogglePin: (id: number, sheet: UserKey) => void;
   onOpenBB: (id: number) => void;
   onOpenDaftar: (k: 'h' | 'p') => void;
   onOpenBeban: () => void;
@@ -44,14 +41,12 @@ interface HomeViewProps {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   S,
+  activeUser,
   homeSheet,
   setHomeSheet,
   per,
   setPer,
   setPerPreset,
-  onNavigate,
-  onOpenReportHub,
-  onOpenAutoDebit,
   onOpenKrit,
   onOpenPinModal,
   onTogglePin,
@@ -63,6 +58,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const uf = homeSheet;
+  const canEditPins = uf !== 'all' && uf === activeUser;
 
   const {
     L,
@@ -78,7 +74,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     kas,
     pt,
     ht,
-    kekayaan,
     bl,
     bt,
     il,
@@ -170,7 +165,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const ht = S.akun
       .filter((a) => S.krit.hutang.includes(a.id))
       .reduce((s, a) => s + ledger(S, a.id, uf).saldo, 0);
-    const kekayaan = netw(S, uf);
 
     const bl = Object.entries(beban)
       .sort((a, b) => b[1] - a[1])
@@ -218,7 +212,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
       kas,
       pt,
       ht,
-      kekayaan,
       bl,
       bt,
       il,
@@ -317,7 +310,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
-          className="lg:col-span-7 atelier-hero moving-border-hero p-5 sm:p-6 flex flex-col justify-between"
+          className="lg:col-span-7 atelier-hero p-5 sm:p-6 flex flex-col justify-between"
           style={{ background: 'var(--herog)', color: 'var(--ht)' }}
         >
           <div className="relative z-10">
@@ -347,19 +340,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          <div className="relative z-10 mt-5 space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <button
-                type="button"
-                onClick={() => onOpenKrit('piutang')}
-                className="atelier-subtile text-left p-3 cursor-pointer transition-transform active:scale-[0.98]"
-              >
-                <div className="text-[11.5px] opacity-75">Piutang ›</div>
-                <div className="text-[14.5px] font-bold font-num tabular-nums mt-0.5">
-                  <AnimNominal text={rp(pt)} delay={70} stepMs={24} />
-                </div>
-              </button>
-
+          <div className="relative z-10 mt-5">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => onOpenKrit('hutang')}
@@ -367,41 +349,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
               >
                 <div className="text-[11.5px] opacity-75">Hutang ›</div>
                 <div className="text-[14.5px] font-bold font-num tabular-nums mt-0.5">
-                  <AnimNominal text={rp(ht)} delay={90} stepMs={24} />
+                  <AnimNominal text={rp(ht)} delay={70} stepMs={24} />
                 </div>
               </button>
 
-              <div className="atelier-subtile p-3">
-                <div className="text-[11.5px] opacity-75">Kekayaan Bersih</div>
-                <div
-                  className="text-[14.5px] font-bold font-num tabular-nums mt-0.5"
-                  style={{ color: 'var(--gold)' }}
-                >
-                  <AnimNominal text={rp(kekayaan)} delay={110} stepMs={24} />
+              <button
+                type="button"
+                onClick={() => onOpenKrit('piutang')}
+                className="atelier-subtile text-left p-3 cursor-pointer transition-transform active:scale-[0.98]"
+              >
+                <div className="text-[11.5px] opacity-75">Piutang ›</div>
+                <div className="text-[14.5px] font-bold font-num tabular-nums mt-0.5">
+                  <AnimNominal text={rp(pt)} delay={90} stepMs={24} />
                 </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-1.5 text-[13px] font-bold">
-              <button
-                type="button"
-                onClick={onOpenReportHub}
-                className="rounded-xl px-4 py-2.5 cursor-pointer transition-transform active:scale-[0.98] whitespace-nowrap"
-                style={{ backgroundColor: 'var(--gold)', color: 'var(--hero)' }}
-              >
-                Pusat Laporan ›
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('tabungan')}
-                className="rounded-xl px-4 py-2.5 cursor-pointer opacity-90 hover:opacity-100 transition-opacity whitespace-nowrap border"
-                style={{
-                  backgroundColor: 'rgba(255,255,255,0.1)',
-                  borderColor: 'rgba(255,255,255,0.18)',
-                  color: 'var(--ht)',
-                }}
-              >
-                Tabungan Bersama ›
               </button>
             </div>
           </div>
@@ -416,22 +376,87 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <ScrollRevealWords text="Saldo Akun Pilihan" />
                 </h2>
                 <div className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
-                  Akun yang disematkan di beranda
+                  {uf === 'all'
+                    ? `Kiri: ${uName(S, 'A')} · Kanan: ${uName(S, 'B')}`
+                    : canEditPins
+                      ? `Akun pilihan ${uName(S, uf)}`
+                      : `Hanya dapat diubah oleh ${uName(S, uf)}`}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onOpenPinModal}
-                className="rounded-xl border px-3 py-1.5 text-[12px] font-bold cursor-pointer transition-colors hover:bg-[var(--bg)] whitespace-nowrap"
-                style={{ borderColor: 'var(--line)', color: 'var(--acc)' }}
-              >
-                + Tambah
-              </button>
+              {canEditPins && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPinModal(uf)}
+                  className="rounded-xl border px-3 py-1.5 text-[12px] font-bold cursor-pointer transition-colors hover:bg-[var(--bg)] whitespace-nowrap"
+                  style={{ borderColor: 'var(--line)', color: 'var(--acc)' }}
+                >
+                  + Tambah
+                </button>
+              )}
             </div>
 
-            {S.pins.length ? (
+            {uf === 'all' ? (
+              <div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(['A', 'B'] as const).map((u) => {
+                    const ids = S.pinsU?.[u] || [];
+                    return (
+                      <div
+                        key={u}
+                        className="min-w-0 rounded-2xl p-2.5"
+                        style={{ backgroundColor: 'var(--inp)' }}
+                      >
+                        <div
+                          className="text-[11.5px] font-extrabold pb-1"
+                          style={{ color: 'var(--acc)' }}
+                        >
+                          {uName(S, u)}
+                        </div>
+                        {ids.length ? (
+                          <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
+                            {ids.map((id) => {
+                              const a = getAkun(S, id);
+                              if (!a) return null;
+                              const s = ledger(S, id, u).saldo;
+                              return (
+                                <div
+                                  key={id}
+                                  onClick={() => onOpenBB(a.id)}
+                                  className="py-2 first:pt-1 last:pb-0 cursor-pointer hover:opacity-80"
+                                  style={{ borderColor: 'var(--line)' }}
+                                >
+                                  <div className="text-[12.5px] font-semibold leading-snug break-words">
+                                    {lbl(a)}
+                                  </div>
+                                  <div
+                                    className="font-num text-[13.5px] font-bold tabular-nums mt-0.5"
+                                    style={{ color: s < 0 ? 'var(--out)' : 'var(--in)' }}
+                                  >
+                                    <AnimNominal text={rp(s)} delay={60} stepMs={24} />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div
+                            className="text-[12px] pt-1.5"
+                            style={{ color: 'var(--mut)' }}
+                          >
+                            Belum ada akun yang dipilih oleh {uName(S, u)}.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="text-[11px] mt-2" style={{ color: 'var(--mut)' }}>
+                  Akun pilihan hanya bisa ditambah atau dikurangi di sheet masing-masing user.
+                </div>
+              </div>
+            ) : (S.pinsU?.[uf] || []).length ? (
               <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
-                {S.pins.map((id) => {
+                {(S.pinsU?.[uf] || []).map((id) => {
                   const a = getAkun(S, id);
                   if (!a) return null;
                   const s = ledger(S, id, uf).saldo;
@@ -459,15 +484,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         >
                           <AnimNominal text={rp(s)} delay={60} stepMs={24} />
                         </b>
-                        <button
-                          type="button"
-                          onClick={() => onTogglePin(a.id)}
-                          className="px-1.5 py-1 text-xs rounded-md cursor-pointer hover:opacity-70"
-                          style={{ color: 'var(--mut)' }}
-                          title="Hapus dari pilihan"
-                        >
-                          ✕
-                        </button>
+                        {canEditPins && (
+                          <button
+                            type="button"
+                            onClick={() => onTogglePin(a.id, uf)}
+                            className="px-1.5 py-1 text-xs rounded-md cursor-pointer hover:opacity-70"
+                            style={{ color: 'var(--mut)' }}
+                            title="Hapus dari pilihan"
+                          >
+                            ✕
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -479,7 +506,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 style={{ borderColor: 'var(--line)' }}
               >
                 <p className="text-[13px] m-0" style={{ color: 'var(--mut)' }}>
-                  Belum ada akun pilihan. Tekan <b>+ Tambah</b> untuk menyematkan saldo akun favorit.
+                  {canEditPins ? (
+                    <>
+                      Belum ada akun pilihan. Tekan <b>+ Tambah</b> untuk menyematkan saldo akun Anda.
+                    </>
+                  ) : (
+                    `Belum ada akun yang dipilih oleh ${uName(S, uf)}.`
+                  )}
                 </p>
               </div>
             )}
@@ -618,108 +651,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </MotionCard>
       </div>
-
-      {/* Section Fitur Utama + Lottie Slow Loop */}
-      <MotionCard className="!mb-0 !p-4 sm:!p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3.5">
-          <div className="flex items-center gap-3.5">
-            <FeatureLottieAnim
-              className="w-[64px] h-[64px] sm:w-[72px] sm:h-[72px]"
-              speed={0.42}
-            />
-            <div>
-              <h2 className="font-display text-[17px] sm:text-[18px] font-bold m-0">
-                Fitur Pintar Keuangan
-              </h2>
-              <p className="text-[12.5px] m-0 mt-1" style={{ color: 'var(--mut)' }}>
-                Kelola anggaran, tabungan target, jadwal auto debit, dan laporan lengkap.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <button
-            type="button"
-            onClick={() => onNavigate('anggaran')}
-            className="moving-border-tile rounded-2xl border p-3 text-left cursor-pointer transition-transform active:scale-[0.98] hover:bg-[var(--bg)]"
-            style={{ borderColor: 'var(--line)', backgroundColor: 'var(--bg)' }}
-          >
-            <div
-              className="w-9 h-9 rounded-xl grid place-items-center mb-2"
-              style={{ backgroundColor: 'var(--hero)', color: 'var(--gold)' }}
-            >
-              <AmbientIconLoop delay={0}>
-                <Target size={18} />
-              </AmbientIconLoop>
-            </div>
-            <div className="font-display font-bold text-[13.5px]">Anggaran</div>
-            <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--mut)' }}>
-              Batas belanja &amp; grafik
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('tabungan')}
-            className="moving-border-tile moving-border-delay-1 rounded-2xl border p-3 text-left cursor-pointer transition-transform active:scale-[0.98] hover:bg-[var(--bg)]"
-            style={{ borderColor: 'var(--line)', backgroundColor: 'var(--bg)' }}
-          >
-            <div
-              className="w-9 h-9 rounded-xl grid place-items-center mb-2"
-              style={{ backgroundColor: 'var(--hero)', color: 'var(--gold)' }}
-            >
-              <AmbientIconLoop delay={0.35}>
-                <PiggyBank size={18} />
-              </AmbientIconLoop>
-            </div>
-            <div className="font-display font-bold text-[13.5px]">Tabungan</div>
-            <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--mut)' }}>
-              Wishlist &amp; progres target
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenAutoDebit?.()}
-            className="moving-border-tile moving-border-delay-2 rounded-2xl border p-3 text-left cursor-pointer transition-transform active:scale-[0.98] hover:bg-[var(--bg)]"
-            style={{ borderColor: 'var(--line)', backgroundColor: 'var(--bg)' }}
-          >
-            <div
-              className="w-9 h-9 rounded-xl grid place-items-center mb-2"
-              style={{ backgroundColor: 'var(--hero)', color: 'var(--gold)' }}
-            >
-              <AmbientIconLoop delay={0.7}>
-                <CalendarClock size={18} />
-              </AmbientIconLoop>
-            </div>
-            <div className="font-display font-bold text-[13.5px]">Auto Debit</div>
-            <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--mut)' }}>
-              Harian, mingguan &amp; bulanan
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenReportHub}
-            className="moving-border-tile moving-border-delay-3 rounded-2xl border p-3 text-left cursor-pointer transition-transform active:scale-[0.98] hover:bg-[var(--bg)]"
-            style={{ borderColor: 'var(--line)', backgroundColor: 'var(--bg)' }}
-          >
-            <div
-              className="w-9 h-9 rounded-xl grid place-items-center mb-2"
-              style={{ backgroundColor: 'var(--hero)', color: 'var(--gold)' }}
-            >
-              <AmbientIconLoop delay={1.05}>
-                <BarChart3 size={18} />
-              </AmbientIconLoop>
-            </div>
-            <div className="font-display font-bold text-[13.5px]">Pusat Laporan</div>
-            <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--mut)' }}>
-              Neraca, laba rugi &amp; Excel
-            </div>
-          </button>
-        </div>
-      </MotionCard>
 
       {/* Row 3: Analytics Deck (Chart + KPI Matrix) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
@@ -893,36 +824,38 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <h2 className="font-display text-[16.5px] font-bold mb-2.5">
             <ScrollRevealWords text="Hutang & Piutang" />
           </h2>
-          <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
+          <div className="grid grid-cols-2 gap-2.5">
             <div
               onClick={() => onOpenDaftar('h')}
-              className="flex justify-between items-center py-2.5 cursor-pointer hover:opacity-80"
-              style={{ borderColor: 'var(--line)' }}
+              className="rounded-2xl p-3 cursor-pointer hover:opacity-80 transition-opacity"
+              style={{ backgroundColor: 'var(--bg)' }}
             >
-              <div>
-                <div className="font-semibold text-[13.5px]">Hutang</div>
-                <div className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
-                  {hi.length} belum lunas
-                </div>
+              <div className="font-semibold text-[13px]">Hutang ›</div>
+              <div className="text-[11px] mt-0.5" style={{ color: 'var(--mut)' }}>
+                {hi.length} belum lunas
               </div>
-              <span className="font-num font-bold tabular-nums" style={{ color: 'var(--out)' }}>
-                <AnimNominal text={rp(htOpen)} stepMs={24} /> ›
-              </span>
+              <div
+                className="font-num font-bold text-[14px] tabular-nums mt-1.5"
+                style={{ color: 'var(--out)' }}
+              >
+                <AnimNominal text={rp(htOpen)} stepMs={24} />
+              </div>
             </div>
             <div
               onClick={() => onOpenDaftar('p')}
-              className="flex justify-between items-center py-2.5 cursor-pointer hover:opacity-80"
-              style={{ borderColor: 'var(--line)' }}
+              className="rounded-2xl p-3 cursor-pointer hover:opacity-80 transition-opacity"
+              style={{ backgroundColor: 'var(--bg)' }}
             >
-              <div>
-                <div className="font-semibold text-[13.5px]">Piutang</div>
-                <div className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
-                  {pi.length} belum lunas
-                </div>
+              <div className="font-semibold text-[13px]">Piutang ›</div>
+              <div className="text-[11px] mt-0.5" style={{ color: 'var(--mut)' }}>
+                {pi.length} belum lunas
               </div>
-              <span className="font-num font-bold tabular-nums" style={{ color: 'var(--in)' }}>
-                <AnimNominal text={rp(ptOpen)} stepMs={24} /> ›
-              </span>
+              <div
+                className="font-num font-bold text-[14px] tabular-nums mt-1.5"
+                style={{ color: 'var(--in)' }}
+              >
+                <AnimNominal text={rp(ptOpen)} stepMs={24} />
+              </div>
             </div>
           </div>
         </MotionCard>

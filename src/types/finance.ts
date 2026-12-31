@@ -62,6 +62,15 @@ export interface WishlistItem {
   ket: string;
 }
 
+export interface UserWishlistItem {
+  id: number;
+  user: UserKey;
+  nama: string;
+  link: string;
+  target: number;
+  ket: string;
+}
+
 export interface TrxTemplateRow {
   akunId: number;
   side: 'd' | 'k';
@@ -119,7 +128,9 @@ export interface FinanceState {
   orang: Orang[];
   trx: Trx[];
   pins: number[];
+  pinsU: { A: number[]; B: number[] };
   wishlist: WishlistItem[];
+  userWishlist: UserWishlistItem[];
   templates: TrxTemplate[];
   seq: number;
   users: { A: string; B: string };
@@ -146,6 +157,7 @@ export type ViewName =
   | 'bb_detail'
   | 'jurnal'
   | 'tabungan'
+  | 'wishlist'
   | 'hp'
   | 'lap'
   | 'dh'

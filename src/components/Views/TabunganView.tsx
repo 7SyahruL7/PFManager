@@ -8,7 +8,8 @@ import {
   ledger,
   pemilikLabel,
   rp,
-  totalTabunganBersama,
+  tabunganUserBreakdown,
+  uName,
 } from '../../utils/accounting';
 import { AnimNominal, MotionCard, ScrollRevealWords } from '../Animations';
 
@@ -120,10 +121,17 @@ export const TabunganView: React.FC<TabunganViewProps> = ({
   onEditWishlist,
   onDeleteWishlist,
 }) => {
-  const totTab = totalTabunganBersama(S);
+  const tabStat = tabunganUserBreakdown(S);
+  const totTab = tabStat.total;
   const tabAccs = S.krit.tabungan
     .map((id) => getAkun(S, id))
     .filter((a): a is NonNullable<typeof a> => Boolean(a));
+
+  const posA = Math.max(0, tabStat.A);
+  const posB = Math.max(0, tabStat.B);
+  const posSum = posA + posB;
+  const shareA = posSum > 0 ? (posA / posSum) * 100 : 0;
+  const shareB = posSum > 0 ? (posB / posSum) * 100 : 0;
 
   const totalWishlistTarget = S.wishlist.reduce((s, w) => s + (+w.target || 0), 0);
   const rawPct = totalWishlistTarget > 0 ? (totTab / totalWishlistTarget) * 100 : 0;
@@ -137,7 +145,7 @@ export const TabunganView: React.FC<TabunganViewProps> = ({
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-        className="rounded-[32px] p-5 sm:p-7 mb-4 relative overflow-hidden border moving-border-card"
+        className="rounded-[32px] p-5 sm:p-7 mb-4 relative overflow-hidden border"
         style={{
           backgroundColor: 'var(--card)',
           borderColor: 'var(--line)',
@@ -186,7 +194,7 @@ export const TabunganView: React.FC<TabunganViewProps> = ({
               </div>
               <div>
                 <div className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
-                  Total Wishlist ({S.wishlist.length})
+                  Wishlist Bersama ({S.wishlist.length})
                 </div>
                 <div
                   className="font-num font-bold text-[14px] sm:text-[15px] mt-0.5 tabular-nums"
@@ -195,6 +203,90 @@ export const TabunganView: React.FC<TabunganViewProps> = ({
                   <AnimNominal text={rp(totalWishlistTarget)} delay={95} stepMs={24} />
                 </div>
               </div>
+              {/* Per-User Contribution Breakdown: User A vs User B */}
+              <div
+                className="col-span-2 pt-2.5 border-t space-y-2"
+                style={{ borderColor: 'var(--line)' }}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div
+                    className="rounded-xl border px-3 py-2"
+                    style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[11.5px]" style={{ color: 'var(--mut)' }}>
+                      <span className="inline-flex items-center gap-1.5 font-semibold truncate">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: 'var(--in)' }}
+                        />
+                        <span className="truncate">Menabung {uName(S, 'A')}</span>
+                      </span>
+                      {posSum > 0 && (
+                        <span className="font-num font-bold shrink-0" style={{ color: 'var(--in)' }}>
+                          {shareA.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className="font-num font-bold text-[14px] sm:text-[15px] mt-0.5 tabular-nums"
+                      style={{ color: tabStat.A < 0 ? 'var(--out)' : 'var(--ink)' }}
+                    >
+                      <AnimNominal text={rp(tabStat.A)} delay={80} stepMs={22} />
+                    </div>
+                  </div>
+
+                  <div
+                    className="rounded-xl border px-3 py-2"
+                    style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[11.5px]" style={{ color: 'var(--mut)' }}>
+                      <span className="inline-flex items-center gap-1.5 font-semibold truncate">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: 'var(--gold)' }}
+                        />
+                        <span className="truncate">Menabung {uName(S, 'B')}</span>
+                      </span>
+                      {posSum > 0 && (
+                        <span className="font-num font-bold shrink-0" style={{ color: 'var(--acc)' }}>
+                          {shareB.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className="font-num font-bold text-[14px] sm:text-[15px] mt-0.5 tabular-nums"
+                      style={{ color: tabStat.B < 0 ? 'var(--out)' : 'var(--ink)' }}
+                    >
+                      <AnimNominal text={rp(tabStat.B)} delay={100} stepMs={22} />
+                    </div>
+                  </div>
+                </div>
+
+                {posSum > 0 && (
+                  <div
+                    className="h-2 rounded-full overflow-hidden flex"
+                    style={{ backgroundColor: 'var(--line)' }}
+                    aria-label={`Proporsi tabungan ${uName(S, 'A')} ${shareA.toFixed(1)}% dan ${uName(S, 'B')} ${shareB.toFixed(1)}%`}
+                  >
+                    <div
+                      className="h-full transition-all duration-500"
+                      style={{ width: `${shareA}%`, backgroundColor: 'var(--in)' }}
+                    />
+                    <div
+                      className="h-full transition-all duration-500"
+                      style={{ width: `${shareB}%`, backgroundColor: 'var(--gold)' }}
+                    />
+                  </div>
+                )}
+
+                {tabStat.saldoAwal !== 0 && (
+                  <div className="flex justify-between items-center text-[11.5px]" style={{ color: 'var(--mut)' }}>
+                    <span>Saldo awal akun tabungan</span>
+                    <span className="font-num font-semibold tabular-nums">{rp(tabStat.saldoAwal)}</span>
+                  </div>
+                )}
+              </div>
+
               <div
                 className="col-span-2 pt-2 border-t flex justify-between items-center text-[12.5px]"
                 style={{ borderColor: 'var(--line)' }}
@@ -204,7 +296,7 @@ export const TabunganView: React.FC<TabunganViewProps> = ({
                     ? sisaTarget > 0
                       ? 'Sisa kekurangan target'
                       : 'Target tercapai penuh'
-                    : 'Tambahkan item wishlist untuk memantau progres'}
+                    : 'Tambahkan target wishlist bersama untuk memantau progres'}
                 </span>
                 {totalWishlistTarget > 0 && (
                   <span
@@ -250,23 +342,32 @@ export const TabunganView: React.FC<TabunganViewProps> = ({
             </h2>
             {tabAccs.length ? (
               <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
-                {tabAccs.map((a) => (
-                  <div
-                    key={a.id}
-                    className="flex justify-between items-center py-2.5 first:pt-1 last:pb-1"
-                    style={{ borderColor: 'var(--line)' }}
-                  >
-                    <div>
-                      <div className="font-semibold text-[14px]">{lbl(a)}</div>
-                      <div className="text-[12px]" style={{ color: 'var(--mut)' }}>
-                        Pemilik: {pemilikLabel(S, a.pemilik)}
+                {tabAccs.map((a) => {
+                  const sA = ledger(S, a.id, 'A').saldo;
+                  const sB = ledger(S, a.id, 'B').saldo;
+                  const sTot = ledger(S, a.id, 'all').saldo;
+                  return (
+                    <div
+                      key={a.id}
+                      className="flex justify-between items-center gap-2 py-2.5 first:pt-1 last:pb-1"
+                      style={{ borderColor: 'var(--line)' }}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[14px] truncate">{lbl(a)}</div>
+                        <div className="text-[12px]" style={{ color: 'var(--mut)' }}>
+                          Pemilik: {pemilikLabel(S, a.pemilik)}
+                        </div>
+                        <div className="text-[11.5px] mt-0.5 font-num tabular-nums" style={{ color: 'var(--mut)' }}>
+                          {uName(S, 'A')}: <b style={{ color: 'var(--ink)' }}>{rp(sA)}</b> · {uName(S, 'B')}:{' '}
+                          <b style={{ color: 'var(--ink)' }}>{rp(sB)}</b>
+                        </div>
+                      </div>
+                      <div className="font-num font-bold text-[14px] shrink-0 tabular-nums">
+                        <AnimNominal text={rp(sTot)} stepMs={22} />
                       </div>
                     </div>
-                    <div className="font-num font-bold text-[14px]">
-                      <AnimNominal text={rp(ledger(S, a.id, 'all').saldo)} stepMs={22} />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <p className="text-[13px] m-0" style={{ color: 'var(--mut)' }}>
@@ -276,13 +377,13 @@ export const TabunganView: React.FC<TabunganViewProps> = ({
           </MotionCard>
         </div>
 
-        {/* Right Column: Wishlist Progress */}
+        {/* Right Column: Shared Wishlist Progress */}
         <div className="lg:col-span-7">
           <MotionCard className="!mb-0" delay={0.08}>
             <div className="flex justify-between items-center gap-2 mb-3">
               <h2 className="text-[17px] font-bold m-0">
                 <ScrollRevealWords
-                  text={`Progres Target Wishlist (${S.wishlist.length})`}
+                  text={`Progres Target Wishlist Bersama (${S.wishlist.length})`}
                 />
               </h2>
               <button
@@ -319,7 +420,7 @@ export const TabunganView: React.FC<TabunganViewProps> = ({
                           </div>
                         </div>
                         <div className="text-right shrink-0 flex items-center gap-1.5">
-                          <span className="font-num font-bold text-[15px] mr-0.5">
+                          <span className="font-num font-bold text-[15px] mr-0.5 tabular-nums">
                             <AnimNominal text={rp(w.target)} stepMs={22} />
                           </span>
                           <button
@@ -382,7 +483,7 @@ export const TabunganView: React.FC<TabunganViewProps> = ({
               </div>
             ) : (
               <p className="text-[13px] m-0" style={{ color: 'var(--mut)' }}>
-                Belum ada barang/target wishlist. Tekan tombol <b>+ Tambah</b> untuk menambahkan target.
+                Belum ada target wishlist bersama. Tekan tombol <b>+ Tambah</b> untuk menambahkan target.
               </p>
             )}
           </MotionCard>

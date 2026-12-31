@@ -154,7 +154,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
         <form
           onSubmit={handleSubmit}
-          className="atelier-card moving-border-card p-6 text-left shadow-[0_14px_34px_rgba(16,32,61,0.12)]"
+          className="atelier-card p-6 text-left shadow-[0_14px_34px_rgba(16,32,61,0.12)]"
         >
           {!configured ? (
             <>

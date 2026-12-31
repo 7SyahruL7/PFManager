@@ -596,7 +596,7 @@ export const AnggaranView: React.FC<AnggaranViewProps> = ({
           <button
             type="button"
             onClick={onOpenInputAnggaran}
-            className="moving-border-tile rounded-xl border px-3.5 py-2 text-[12.5px] font-bold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap transition-transform active:scale-95"
+            className="rounded-xl border px-3.5 py-2 text-[12.5px] font-bold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap transition-transform active:scale-95"
             style={{
               backgroundColor: 'var(--gold)',
               borderColor: 'var(--gold)',
@@ -648,7 +648,7 @@ export const AnggaranView: React.FC<AnggaranViewProps> = ({
       {/* Main Responsive Grid: Hero Summary + Account Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div
-          className="lg:col-span-5 atelier-hero moving-border-hero p-5"
+          className="lg:col-span-5 atelier-hero p-5"
           style={{ background: 'var(--herog)', color: 'var(--ht)' }}
         >
           <div className="relative z-10">

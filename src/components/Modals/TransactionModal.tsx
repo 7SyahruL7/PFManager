@@ -29,6 +29,7 @@ interface TransactionModalProps {
   quickNote?: QuickNote | null;
   onClose: () => void;
   onCommit: (payload: Omit<Trx, 'id'> & { id?: number }, msg: string) => void;
+  onSwitchMode?: (nextMode: 'h' | 'p') => void;
 }
 
 interface FormRowState {
@@ -48,6 +49,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   quickNote = null,
   onClose,
   onCommit,
+  onSwitchMode,
 }) => {
   const isU = mode === 'u';
   const kind: 'h' | 'p' | null = isU ? null : mode;
@@ -155,17 +157,61 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const outs = useMemo(() => {
     if (!orang || !kind) return [];
-    return invs(S, kind, 'all')
+    const baseState = editObj
+      ? { ...S, trx: S.trx.filter((t) => t.id !== editObj.id) }
+      : S;
+    return invs(baseState, kind, 'all')
       .filter((item) => item.orang === orang && item.inv && r2(item.saldo) > 0)
       .sort((a, b) => a.tgl.localeCompare(b.tgl));
-  }, [S, orang, kind]);
+  }, [S, orang, kind, editObj]);
 
   const noAuto = !isU && m === 'b' && kind ? nextNo(S, kind, tglVal || today()) : '';
+  const isPelunasan = !isU && m === 'l';
+
+  const getPayAmt = (r: FormRowState) => {
+    const preferred = kind === 'h' ? parseDigits(r.k) : parseDigits(r.d);
+    return preferred || parseDigits(r.d) || parseDigits(r.k);
+  };
+
+  const pelunasanRows = rows.filter((r) => !r.hp);
+  const totalPelunasan = pelunasanRows.reduce((s, r) => s + getPayAmt(r), 0);
+  const selectedOuts = outs.filter((item) => nos.includes(item.inv));
+  const selectedSaldo = selectedOuts.reduce((s, item) => s + item.saldo, 0);
+  const totalOrangSaldo = outs.reduce((s, item) => s + item.saldo, 0);
 
   const totalD = rows.reduce((s, r) => s + parseDigits(r.d), 0);
   const totalK = rows.reduce((s, r) => s + parseDigits(r.k), 0);
   const selisih = Math.round((totalD - totalK) * 100) / 100;
-  const canSave = totalD > 0 && selisih === 0;
+  const canSave = isPelunasan
+    ? Boolean(
+        orang &&
+          nos.length > 0 &&
+          totalPelunasan > 0 &&
+          r2(totalPelunasan) <= r2(selectedSaldo)
+      )
+    : totalD > 0 && selisih === 0;
+
+  const handleKindSwitch = (nextKind: 'h' | 'p') => {
+    if (!kind || kind === nextKind || editObj) return;
+    const nextAccs = S.krit[nextKind === 'h' ? 'hutang' : 'piutang']
+      .map((id) => getAkun(S, id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a))
+      .filter((a) => isAccountAllowedForUser(a, activeUser))
+      .sort(byKode);
+    const firstAcc = nextAccs[0] || null;
+    setOrang(null);
+    setNos([]);
+    setTempNos([]);
+    setLockedHpAcc(false);
+    setHpAcc(firstAcc?.id || null);
+    setOpenSgIdx(null);
+    setErr('');
+    setRows([
+      { hp: true, v: firstAcc ? lbl(firstAcc) : '', d: '', k: '' },
+      { v: '', d: '', k: '' },
+    ]);
+    onSwitchMode?.(nextKind);
+  };
 
   const handleModeSwitch = (nextM: 'b' | 'l') => {
     if (m === nextM) return;
@@ -173,7 +219,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     const nextSide = sideOf(nextM);
     setM(nextM);
     setNos([]);
+    setTempNos([]);
     setLockedHpAcc(false);
+    setOpenSgIdx(null);
+    setErr('');
     setRows((prev) =>
       prev.map((r, i) =>
         i === 0
@@ -182,7 +231,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               d: nextSide === 'd' && nextM === 'b' ? prevVal : '',
               k: nextSide === 'k' && nextM === 'b' ? prevVal : '',
             }
-          : r
+          : nextM === 'l'
+            ? { ...r, d: '', k: '' }
+            : r
       )
     );
   };
@@ -209,7 +260,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 d: sd === 'd' ? amtStr : '',
                 k: sd === 'k' ? amtStr : '',
               }
-            : r
+            : i === 1
+              ? {
+                  ...r,
+                  d: sd === 'd' ? '' : amtStr,
+                  k: sd === 'k' ? '' : amtStr,
+                }
+              : r
         )
       );
     } else {
@@ -222,7 +279,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 d: sd === 'd' ? amtStr : '',
                 k: sd === 'k' ? amtStr : '',
               }
-            : r
+            : i === 1
+              ? {
+                  ...r,
+                  d: sd === 'd' ? '' : amtStr,
+                  k: sd === 'k' ? '' : amtStr,
+                }
+              : r
         )
       );
     }
@@ -230,6 +293,107 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const handleSave = () => {
     setErr('');
+    if (!tglVal) {
+      setErr('Tanggal wajib diisi.');
+      return;
+    }
+
+    if (isPelunasan && kind) {
+      if (!orang) {
+        setErr('Pilih nama dulu.');
+        return;
+      }
+      if (!nos.length) {
+        setErr('Pilih nomor transaksi yang dilunasi.');
+        return;
+      }
+      const payLines: Array<{ a: number; amt: number }> = [];
+      for (const r of pelunasanRows) {
+        const amt = getPayAmt(r);
+        if (!r.v.trim() && !amt) continue;
+        const a = S.akun.find(
+          (x) => lbl(x) === r.v && isAccountAllowedForUser(x, activeUser)
+        );
+        if (!a) {
+          setErr(
+            `Pilih akun pelunasan yang sesuai dengan ${uName(S, activeUser)} atau Gabungan.`
+          );
+          return;
+        }
+        if (amt <= 0) {
+          setErr('Isi nominal pelunasan.');
+          return;
+        }
+        payLines.push({ a: a.id, amt });
+      }
+      if (!payLines.length) {
+        setErr('Pilih akun pelunasan dan isi nominalnya.');
+        return;
+      }
+      const payTotal = payLines.reduce((s, p) => s + p.amt, 0);
+      if (payTotal <= 0) {
+        setErr('Isi nominal pelunasan.');
+        return;
+      }
+      const hpAccountId =
+        (hpAcc && getAkun(S, hpAcc)?.id) ||
+        selectedOuts[0]?.accId ||
+        hpAccs[0]?.id ||
+        S.krit[kind === 'h' ? 'hutang' : 'piutang'][0];
+      if (!hpAccountId) {
+        setErr(
+          `Belum ada akun ${kind === 'h' ? 'hutang' : 'piutang'} di Kriteria Akun.`
+        );
+        return;
+      }
+
+      let rem = payTotal;
+      const pay: Array<{ no: string; amt: number }> = [];
+      outs
+        .filter((item) => nos.includes(item.inv))
+        .forEach((item) => {
+          if (rem <= 0) return;
+          const q = Math.min(rem, item.saldo);
+          pay.push({ no: item.inv, amt: q });
+          rem -= q;
+        });
+      if (r2(rem) > 0) {
+        setErr('Nominal pelunasan melebihi total sisa nomor yang dipilih.');
+        return;
+      }
+
+      const parsedRows: Array<{ a: number; d: number; k: number }> = [
+        {
+          a: hpAccountId,
+          d: kind === 'h' ? payTotal : 0,
+          k: kind === 'p' ? payTotal : 0,
+        },
+        ...payLines.map((p) => ({
+          a: p.a,
+          d: kind === 'p' ? p.amt : 0,
+          k: kind === 'h' ? p.amt : 0,
+        })),
+      ];
+      const hp: Trx['hp'] = { k: kind, m: 'l', acc: hpAccountId, pay };
+      const msg = `${uName(S, activeUser)} · Melunasi ${pay.map((p) => p.no).join(', ')}`;
+      onCommit(
+        {
+          id: editObj?.id,
+          tgl: tglVal,
+          ket: ket.trim(),
+          jenis: mode,
+          user: activeUser,
+          orang,
+          no: '',
+          ref: '',
+          hp,
+          rows: parsedRows,
+        },
+        msg
+      );
+      return;
+    }
+
     const parsedRows: Array<{ a: number; d: number; k: number }> = [];
     for (const r of rows) {
       const d = parseDigits(r.d);
@@ -272,10 +436,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setErr('Debit dan kredit belum seimbang.');
       return;
     }
-    if (!tglVal) {
-      setErr('Tanggal wajib diisi.');
-      return;
-    }
 
     let hp: Trx['hp'] | undefined;
     let no = '';
@@ -294,35 +454,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         setErr('Isi nominal pada akun hutang/piutang.');
         return;
       }
-      if (m === 'b') {
-        no = nextNo(S, kind, tglVal);
-        hp = { k: kind, m: 'b', no, acc: parsedRows[0].a };
-        msg = `${uName(S, activeUser)} · No. ${no}`;
-      } else {
-        if (!nos.length) {
-          setErr('Pilih nomor yang dilunasi.');
-          return;
-        }
-        let rem = amt;
-        const pay: Array<{ no: string; amt: number }> = [];
-        outs
-          .filter((item) => nos.includes(item.inv))
-          .forEach((item) => {
-            if (rem <= 0) return;
-            const q = Math.min(rem, item.saldo);
-            pay.push({ no: item.inv, amt: q });
-            rem -= q;
-          });
-        if (r2(rem) > 0) {
-          setErr('Nominal melebihi total sisa nomor yang dipilih.');
-          return;
-        }
-        hp = { k: kind, m: 'l', acc: parsedRows[0].a, pay };
-        msg = `${uName(S, activeUser)} · Melunasi ${pay.map((p) => p.no).join(', ')}`;
-      }
+      no = nextNo(S, kind, tglVal);
+      hp = { k: kind, m: 'b', no, acc: parsedRows[0].a };
+      msg = `${uName(S, activeUser)} · No. ${no}`;
     }
 
-    // Save directly without re-asking user!
     onCommit(
       {
         id: editObj?.id,
@@ -383,6 +519,38 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               ? 'Akun & nominal sudah terisi. Periksa lalu tekan Simpan — catatan otomatis dihapus setelah disimpan.'
               : 'Nominal & keterangan sudah terisi. Pilih akun Debit dan Kredit lalu tekan Simpan.'}
           </div>
+        </div>
+      )}
+
+      {/* 2 Sheet Switcher: Hutang | Piutang */}
+      {!isU && !editObj && (
+        <div
+          className="grid grid-cols-2 gap-1.5 mb-3 p-1 rounded-2xl border"
+          style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
+        >
+          {(
+            [
+              ['h', 'Hutang'],
+              ['p', 'Piutang'],
+            ] as const
+          ).map(([val, label]) => {
+            const active = kind === val;
+            return (
+              <button
+                key={val}
+                type="button"
+                onClick={() => handleKindSwitch(val)}
+                className="rounded-xl py-2.5 text-[14px] cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: active ? 'var(--hero)' : 'transparent',
+                  color: active ? 'var(--gold)' : 'var(--ink)',
+                  fontWeight: active ? 800 : 600,
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -533,14 +701,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         />
       </div>
 
-      {/* Entry Data Rows */}
-      <div
-        className="rounded-3xl border p-4 mb-3"
-        style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
-      >
-        <div className="flex justify-between items-center gap-2 mb-2.5 flex-wrap">
-          <h3 className="text-[16px] font-bold m-0">Entri data</h3>
-          {!isU && m === 'l' && (
+      {/* Entry Data Rows (or Simplified Pelunasan Card) */}
+      {isPelunasan ? (
+        <div
+          className="rounded-3xl border p-4 mb-3 space-y-3"
+          style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
+        >
+          <div className="flex justify-between items-center gap-2 flex-wrap">
+            <div>
+              <h3 className="text-[16px] font-bold m-0">
+                Pelunasan {kind === 'h' ? 'Hutang' : 'Piutang'}
+              </h3>
+              <div className="text-[12px]" style={{ color: 'var(--mut)' }}>
+                {kind === 'h'
+                  ? 'Pilih nomor transaksi & akun kas/bank yang membayar'
+                  : 'Pilih nomor transaksi & akun kas/bank yang menerima'}
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -551,71 +728,393 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 setTempNos(nos);
                 setShowPelunasanPicker(true);
               }}
-              className="rounded-full border px-3 py-1 text-[12.5px] font-bold cursor-pointer"
-              style={{ borderColor: 'var(--line)', color: 'var(--acc)' }}
+              className="rounded-xl px-3.5 py-2 text-[12.5px] font-bold cursor-pointer"
+              style={{ backgroundColor: 'var(--hero)', color: 'var(--gold)' }}
             >
-              Pilih Daftar {kind === 'h' ? 'Hutang' : 'Piutang'} ({nos.length})
+              Pilih No. Transaksi ({nos.length})
             </button>
-          )}
-        </div>
+          </div>
 
-        {!isU && m === 'l' && (
-          <div
-            className="rounded-2xl border p-2.5 mb-3 text-[12.5px]"
-            style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--line)' }}
-          >
-            <div className="flex justify-between items-center gap-2 flex-wrap">
-              <div>
-                <b>No. Dipilih:</b>{' '}
-                {nos.length ? nos.join(', ') : <span style={{ color: 'var(--mut)' }}>Belum dipilih</span>}
-              </div>
+          {orang ? (
+            <div
+              className="rounded-2xl border p-3 space-y-2"
+              style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--line)' }}
+            >
+              {selectedOuts.length > 0 ? (
+                <>
+                  <div className="text-[12px] font-bold" style={{ color: 'var(--mut)' }}>
+                    No. Transaksi Dipilih &amp; Sisa Saldo
+                  </div>
+                  <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
+                    {selectedOuts.map((item) => (
+                      <div
+                        key={item.inv}
+                        className="py-1.5 first:pt-0 last:pb-0 flex justify-between items-center gap-2 text-[13px]"
+                        style={{ borderColor: 'var(--line)' }}
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold font-num">No. {item.inv}</span>
+                          <span className="text-[12px]" style={{ color: 'var(--mut)' }}>
+                            {' '}
+                            · {tgl(item.tgl)}
+                            {item.ket ? ` · ${item.ket}` : ''}
+                          </span>
+                        </div>
+                        <span
+                          className="font-num font-bold shrink-0 tabular-nums"
+                          style={{ color: kind === 'h' ? 'var(--out)' : 'var(--in)' }}
+                        >
+                          {rp(item.saldo)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div
+                    className="pt-2 border-t flex justify-between items-center text-[13px]"
+                    style={{ borderColor: 'var(--line)' }}
+                  >
+                    <span style={{ color: 'var(--mut)' }}>
+                      Total Sisa {kind === 'h' ? 'Hutang' : 'Piutang'} Dipilih
+                    </span>
+                    <b
+                      className="font-num text-[14.5px] tabular-nums"
+                      style={{ color: kind === 'h' ? 'var(--out)' : 'var(--in)' }}
+                    >
+                      {rp(selectedSaldo)}
+                    </b>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between items-center gap-2 flex-wrap text-[12.5px]">
+                  <span style={{ color: 'var(--mut)' }}>
+                    {outs.length
+                      ? `Belum ada no. transaksi dipilih (${outs.length} transaksi belum lunas)`
+                      : `Tidak ada ${kind === 'h' ? 'hutang' : 'piutang'} belum lunas untuk nama ini`}
+                  </span>
+                  {outs.length > 0 && (
+                    <span className="font-num font-bold" style={{ color: 'var(--acc)' }}>
+                      Total Sisa: {rp(totalOrangSaldo)}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div
+              className="rounded-2xl border p-3 text-[12.5px]"
+              style={{
+                backgroundColor: 'var(--bg)',
+                borderColor: 'var(--line)',
+                color: 'var(--mut)',
+              }}
+            >
+              Pilih <b>Nama</b> terlebih dahulu untuk memilih nomor transaksi yang akan dilunasi.
+            </div>
+          )}
+
+          {/* Simple Akun Pelunasan Rows (No HP account shown, no Debit/Kredit columns!) */}
+          <div className="space-y-2.5">
+            <div className="text-[12.5px] font-bold" style={{ color: 'var(--mut)' }}>
+              Akun Pelunasan
+            </div>
+            {rows.map((r, i) => {
+              if (r.hp) return null;
+              const q = r.v.toLowerCase().trim();
+              const isExactMatch = allowedAccounts.some((a) => lbl(a) === r.v);
+              const matches = allowedAccounts
+                .filter((a) => !q || lbl(a).toLowerCase().includes(q))
+                .slice(0, 6);
+              const payVal = kind === 'h' ? r.k : r.d;
+              const payRowCount = pelunasanRows.length;
+
+              return (
+                <div
+                  key={i}
+                  className="rounded-2xl border p-3 space-y-2"
+                  style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--line)' }}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] gap-2 items-center">
+                    <input
+                      value={r.v}
+                      onFocus={() => setOpenSgIdx(i)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setRows((prev) =>
+                          prev.map((row, idx) => (idx === i ? { ...row, v } : row))
+                        );
+                        setOpenSgIdx(i);
+                      }}
+                      placeholder="Pilih akun kas / bank pelunasan"
+                      className="w-full rounded-xl border px-3 py-2 text-[13.5px]"
+                      style={{
+                        backgroundColor: 'var(--card)',
+                        borderColor: 'var(--line)',
+                      }}
+                    />
+                    <NumericInput
+                      placeholder="Nominal pelunasan"
+                      value={payVal}
+                      onChangeDigits={(val) =>
+                        setRows((prev) =>
+                          prev.map((row, idx) =>
+                            idx === i
+                              ? {
+                                  ...row,
+                                  d: kind === 'p' ? val : '',
+                                  k: kind === 'h' ? val : '',
+                                }
+                              : row
+                          )
+                        )
+                      }
+                      className="!py-2 !px-3 !text-[13.5px]"
+                    />
+                    {payRowCount > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRows((prev) => prev.filter((_, idx) => idx !== i))
+                        }
+                        aria-label="Hapus akun pelunasan"
+                        className="px-2 py-2 text-sm font-bold cursor-pointer"
+                        style={{ color: 'var(--out)' }}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  {openSgIdx === i && !isExactMatch && (
+                    <div
+                      className="rounded-xl border overflow-hidden"
+                      style={{
+                        backgroundColor: 'var(--card)',
+                        borderColor: 'var(--line)',
+                      }}
+                    >
+                      {matches.length ? (
+                        matches.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => {
+                              setRows((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === i ? { ...row, v: lbl(a) } : row
+                                )
+                              );
+                              setOpenSgIdx(null);
+                            }}
+                            className="w-full flex justify-between items-center px-3 py-2 text-left text-[13px] border-b last:border-b-0 hover:bg-[var(--bg)] cursor-pointer"
+                            style={{ borderColor: 'var(--line)' }}
+                          >
+                            <span>
+                              <b>[{a.kode}]</b> {a.nama}
+                            </span>
+                            <span
+                              className="text-[11.5px]"
+                              style={{ color: 'var(--mut)' }}
+                            >
+                              {pemilikLabel(S, a.pemilik)}
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <div
+                          className="px-3 py-2 text-[12px]"
+                          style={{ color: 'var(--mut)' }}
+                        >
+                          Akun tidak ditemukan untuk {uName(S, activeUser)} / Gabungan.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            <div className="flex justify-between items-center gap-2 flex-wrap pt-1">
               <button
                 type="button"
-                onClick={() => {
-                  if (!orang) {
-                    setErr('Pilih nama orang/pihak terlebih dahulu.');
-                    return;
-                  }
-                  setTempNos(nos);
-                  setShowPelunasanPicker(true);
-                }}
-                className="rounded-full px-3 py-1 text-[12px] font-bold cursor-pointer"
-                style={{ backgroundColor: 'var(--acc)', color: 'var(--onacc)' }}
+                onClick={() =>
+                  setRows((prev) => [...prev, { v: '', d: '', k: '' }])
+                }
+                className="rounded-full border px-3 py-1.5 text-[12px] font-bold cursor-pointer"
+                style={{ borderColor: 'var(--line)', color: 'var(--acc)' }}
               >
-                Pilih Daftar
+                + Tambah akun pelunasan
               </button>
-            </div>
-            <div className="mt-1" style={{ color: 'var(--mut)' }}>
-              Total sisa terpilih:{' '}
-              <b className="font-num">
-                {rp(
-                  outs
-                    .filter((item) => nos.includes(item.inv))
-                    .reduce((s, item) => s + item.saldo, 0)
+
+              <div className="text-right text-[12.5px]">
+                <div>
+                  <span style={{ color: 'var(--mut)' }}>Total Pelunasan: </span>
+                  <b className="font-num text-[14px] tabular-nums">
+                    {rp(totalPelunasan)}
+                  </b>
+                </div>
+                {nos.length > 0 && totalPelunasan > 0 && (
+                  <div
+                    className="text-[11.5px] font-bold font-num"
+                    style={{
+                      color:
+                        r2(totalPelunasan) > r2(selectedSaldo)
+                          ? 'var(--out)'
+                          : r2(selectedSaldo - totalPelunasan) === 0
+                            ? 'var(--in)'
+                            : 'var(--mut)',
+                    }}
+                  >
+                    {r2(totalPelunasan) > r2(selectedSaldo)
+                      ? `Melebihi sisa saldo (maks. ${rp(selectedSaldo)})`
+                      : r2(selectedSaldo - totalPelunasan) === 0
+                        ? 'Lunas penuh'
+                        : `Sisa setelah bayar: ${rp(selectedSaldo - totalPelunasan)}`}
+                  </div>
                 )}
-              </b>
-              {lockedHpAcc ? ' · Akun terkunci sesuai pemberian' : ''}
+              </div>
             </div>
           </div>
-        )}
-
-        <div
-          className="grid grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1fr)_26px] gap-1.5 text-[12px] pb-1"
-          style={{ color: 'var(--mut)' }}
-        >
-          <span>Nama akun</span>
-          <span className="text-right">Debit</span>
-          <span className="text-right">Kredit</span>
-          <span />
         </div>
+      ) : (
+        <div
+          className="rounded-3xl border p-4 mb-3"
+          style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
+        >
+          <div className="flex justify-between items-center gap-2 mb-2.5 flex-wrap">
+            <h3 className="text-[16px] font-bold m-0">Entri data</h3>
+          </div>
 
-        <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
-          {rows.map((r, i) => {
-            if (r.hp) {
-              const hpQuery = r.v.toLowerCase().trim();
-              const hpMatches = hpAccs
-                .filter((a) => !hpQuery || lbl(a).toLowerCase().includes(hpQuery))
+          <div
+            className="grid grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1fr)_26px] gap-1.5 text-[12px] pb-1"
+            style={{ color: 'var(--mut)' }}
+          >
+            <span>Nama akun</span>
+            <span className="text-right">Debit</span>
+            <span className="text-right">Kredit</span>
+            <span />
+          </div>
+
+          <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
+            {rows.map((r, i) => {
+              if (r.hp) {
+                const hpQuery = r.v.toLowerCase().trim();
+                const hpMatches = hpAccs
+                  .filter((a) => !hpQuery || lbl(a).toLowerCase().includes(hpQuery))
+                  .slice(0, 6);
+                return (
+                  <div
+                    key={i}
+                    className="py-2"
+                    style={{ borderColor: 'var(--line)' }}
+                  >
+                    <div className="grid grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1fr)_26px] gap-1.5 items-center">
+                      <input
+                        readOnly={lockedHpAcc}
+                        value={r.v}
+                        onFocus={() => !lockedHpAcc && setOpenSgIdx('hp')}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setHpAcc(null);
+                          setRows((prev) =>
+                            prev.map((row, idx) =>
+                              idx === i ? { ...row, v } : row
+                            )
+                          );
+                          setOpenSgIdx('hp');
+                        }}
+                        placeholder={`Cari akun ${kind === 'h' ? 'hutang' : 'piutang'}`}
+                        className="w-full rounded-xl border px-2 py-2 text-[13px] font-bold"
+                        style={{
+                          backgroundColor: lockedHpAcc ? 'var(--bg)' : 'var(--inp)',
+                          borderColor: 'var(--line)',
+                        }}
+                      />
+                      <NumericInput
+                        disabled={sd !== 'd'}
+                        placeholder={sd === 'd' ? 'Debit' : '—'}
+                        value={sd === 'd' ? r.d : ''}
+                        onChangeDigits={(d) =>
+                          setRows((prev) =>
+                            prev.map((row, idx) => (idx === i ? { ...row, d } : row))
+                          )
+                        }
+                        className="!py-2 !px-2 !text-[13px]"
+                      />
+                      <NumericInput
+                        disabled={sd !== 'k'}
+                        placeholder={sd === 'k' ? 'Kredit' : '—'}
+                        value={sd === 'k' ? r.k : ''}
+                        onChangeDigits={(k) =>
+                          setRows((prev) =>
+                            prev.map((row, idx) => (idx === i ? { ...row, k } : row))
+                          )
+                        }
+                        className="!py-2 !px-2 !text-[13px]"
+                      />
+                      <span />
+                    </div>
+                    {lockedHpAcc ? (
+                      <div className="text-[11.5px] mt-1" style={{ color: 'var(--mut)' }}>
+                        Akun dikunci sesuai pemberian ({r.v})
+                      </div>
+                    ) : (
+                      openSgIdx === 'hp' && (
+                        <div
+                          className="mt-1 rounded-xl border overflow-hidden"
+                          style={{
+                            backgroundColor: 'var(--card)',
+                            borderColor: 'var(--line)',
+                          }}
+                        >
+                          {hpMatches.length ? (
+                            hpMatches.map((a) => (
+                              <button
+                                key={a.id}
+                                type="button"
+                                onClick={() => {
+                                  setHpAcc(a.id);
+                                  setRows((prev) =>
+                                    prev.map((row, idx) =>
+                                      idx === i ? { ...row, v: lbl(a) } : row
+                                    )
+                                  );
+                                  setOpenSgIdx(null);
+                                }}
+                                className="w-full flex justify-between items-center px-3 py-2 text-left text-[13px] border-b last:border-b-0 hover:bg-[var(--bg)] cursor-pointer"
+                                style={{ borderColor: 'var(--line)' }}
+                              >
+                                <span>
+                                  <b>[{a.kode}]</b> {a.nama}
+                                </span>
+                                <span
+                                  className="text-[11.5px]"
+                                  style={{ color: 'var(--mut)' }}
+                                >
+                                  {pemilikLabel(S, a.pemilik)}
+                                </span>
+                              </button>
+                            ))
+                          ) : (
+                            <div
+                              className="px-3 py-2 text-[12px]"
+                              style={{ color: 'var(--mut)' }}
+                            >
+                              Tidak ada akun kriteria yang cocok.
+                            </div>
+                          )}
+                        </div>
+                      )
+                    )}
+                  </div>
+                );
+              }
+
+              const q = r.v.toLowerCase().trim();
+              const isExactMatch = allowedAccounts.some((a) => lbl(a) === r.v);
+              const matches = allowedAccounts
+                .filter((a) => !q || lbl(a).toLowerCase().includes(q))
                 .slice(0, 6);
+
               return (
                 <div
                   key={i}
@@ -624,264 +1123,151 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 >
                   <div className="grid grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1fr)_26px] gap-1.5 items-center">
                     <input
-                      readOnly={lockedHpAcc}
                       value={r.v}
-                      onFocus={() => !lockedHpAcc && setOpenSgIdx('hp')}
+                      onFocus={() => setOpenSgIdx(i)}
                       onChange={(e) => {
                         const v = e.target.value;
-                        setHpAcc(null);
                         setRows((prev) =>
                           prev.map((row, idx) =>
                             idx === i ? { ...row, v } : row
                           )
                         );
-                        setOpenSgIdx('hp');
+                        setOpenSgIdx(i);
                       }}
-                      placeholder={`Cari akun ${kind === 'h' ? 'hutang' : 'piutang'}`}
-                      className="w-full rounded-xl border px-2 py-2 text-[13px] font-bold"
+                      placeholder="Kode / nama akun"
+                      className="w-full rounded-xl border px-2 py-2 text-[13px]"
                       style={{
-                        backgroundColor: lockedHpAcc ? 'var(--bg)' : 'var(--inp)',
+                        backgroundColor: 'var(--inp)',
                         borderColor: 'var(--line)',
                       }}
                     />
                     <NumericInput
-                      disabled={sd !== 'd'}
-                      placeholder={sd === 'd' ? 'Debit' : '—'}
-                      value={sd === 'd' ? r.d : ''}
+                      placeholder={r.tplSide === 'd' ? 'Isi Debit' : 'Debit'}
+                      value={r.d}
+                      disabled={r.tplSide === 'k'}
+                      autoFocus={Boolean(template && i === 0 && r.tplSide === 'd')}
                       onChangeDigits={(d) =>
                         setRows((prev) =>
                           prev.map((row, idx) => (idx === i ? { ...row, d } : row))
                         )
                       }
-                      className="!py-2 !px-2 !text-[13px]"
+                      className={`!py-2 !px-2 !text-[13px] ${
+                        r.tplSide === 'd' ? '!border-[var(--in)]' : ''
+                      }`}
                     />
                     <NumericInput
-                      disabled={sd !== 'k'}
-                      placeholder={sd === 'k' ? 'Kredit' : '—'}
-                      value={sd === 'k' ? r.k : ''}
+                      placeholder={r.tplSide === 'k' ? 'Isi Kredit' : 'Kredit'}
+                      value={r.k}
+                      disabled={r.tplSide === 'd'}
+                      autoFocus={Boolean(template && i === 0 && r.tplSide === 'k')}
                       onChangeDigits={(k) =>
                         setRows((prev) =>
                           prev.map((row, idx) => (idx === i ? { ...row, k } : row))
                         )
                       }
-                      className="!py-2 !px-2 !text-[13px]"
+                      className={`!py-2 !px-2 !text-[13px] ${
+                        r.tplSide === 'k' ? '!border-[var(--out)]' : ''
+                      }`}
                     />
-                    <span />
-                  </div>
-                  {lockedHpAcc ? (
-                    <div className="text-[11.5px] mt-1" style={{ color: 'var(--mut)' }}>
-                      Akun dikunci sesuai pemberian ({r.v})
-                    </div>
-                  ) : (
-                    openSgIdx === 'hp' && (
-                      <div
-                        className="mt-1 rounded-xl border overflow-hidden"
-                        style={{
-                          backgroundColor: 'var(--card)',
-                          borderColor: 'var(--line)',
-                        }}
+                    {rows.length > 2 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRows((prev) => prev.filter((_, idx) => idx !== i))
+                        }
+                        className="text-center text-sm cursor-pointer"
+                        style={{ color: 'var(--out)' }}
                       >
-                        {hpMatches.length ? (
-                          hpMatches.map((a) => (
-                            <button
-                              key={a.id}
-                              type="button"
-                              onClick={() => {
-                                setHpAcc(a.id);
-                                setRows((prev) =>
-                                  prev.map((row, idx) =>
-                                    idx === i ? { ...row, v: lbl(a) } : row
-                                  )
-                                );
-                                setOpenSgIdx(null);
-                              }}
-                              className="w-full flex justify-between items-center px-3 py-2 text-left text-[13px] border-b last:border-b-0 hover:bg-[var(--bg)] cursor-pointer"
-                              style={{ borderColor: 'var(--line)' }}
-                            >
-                              <span>
-                                <b>[{a.kode}]</b> {a.nama}
-                              </span>
-                              <span
-                                className="text-[11.5px]"
-                                style={{ color: 'var(--mut)' }}
-                              >
-                                {pemilikLabel(S, a.pemilik)}
-                              </span>
-                            </button>
-                          ))
-                        ) : (
-                          <div
-                            className="px-3 py-2 text-[12px]"
-                            style={{ color: 'var(--mut)' }}
+                        ✕
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                  </div>
+
+                  {openSgIdx === i && !isExactMatch && (
+                    <div
+                      className="mt-1 rounded-xl border overflow-hidden"
+                      style={{
+                        backgroundColor: 'var(--card)',
+                        borderColor: 'var(--line)',
+                      }}
+                    >
+                      {matches.length ? (
+                        matches.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => {
+                              setRows((prev) =>
+                                prev.map((row, idx) =>
+                                  idx === i ? { ...row, v: lbl(a) } : row
+                                )
+                              );
+                              setOpenSgIdx(null);
+                            }}
+                            className="w-full flex justify-between items-center px-3 py-2 text-left text-[13px] border-b last:border-b-0 hover:bg-[var(--bg)] cursor-pointer"
+                            style={{ borderColor: 'var(--line)' }}
                           >
-                            Tidak ada akun kriteria yang cocok.
-                          </div>
-                        )}
-                      </div>
-                    )
+                            <span>
+                              <b>[{a.kode}]</b> {a.nama}
+                            </span>
+                            <span
+                              className="text-[11.5px]"
+                              style={{ color: 'var(--mut)' }}
+                            >
+                              {pemilikLabel(S, a.pemilik)}
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <div
+                          className="px-3 py-2 text-[12px]"
+                          style={{ color: 'var(--mut)' }}
+                        >
+                          Akun tidak ditemukan untuk {uName(S, activeUser)} / Gabungan.
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               );
-            }
+            })}
+          </div>
 
-            const q = r.v.toLowerCase().trim();
-            const isExactMatch = allowedAccounts.some((a) => lbl(a) === r.v);
-            const matches = allowedAccounts
-              .filter((a) => !q || lbl(a).toLowerCase().includes(q))
-              .slice(0, 6);
-
-            return (
-              <div
-                key={i}
-                className="py-2"
-                style={{ borderColor: 'var(--line)' }}
+          <div className="grid grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1fr)_26px] gap-1.5 mt-2.5 items-start">
+            <div>
+              <button
+                type="button"
+                onClick={() =>
+                  setRows((prev) => [...prev, { v: '', d: '', k: '' }])
+                }
+                className="rounded-full border px-3 py-1.5 text-[12px] font-bold cursor-pointer"
+                style={{ borderColor: 'var(--line)', color: 'var(--acc)' }}
               >
-                <div className="grid grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1fr)_26px] gap-1.5 items-center">
-                  <input
-                    value={r.v}
-                    onFocus={() => setOpenSgIdx(i)}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setRows((prev) =>
-                        prev.map((row, idx) =>
-                          idx === i ? { ...row, v } : row
-                        )
-                      );
-                      setOpenSgIdx(i);
-                    }}
-                    placeholder="Kode / nama akun"
-                    className="w-full rounded-xl border px-2 py-2 text-[13px]"
-                    style={{
-                      backgroundColor: 'var(--inp)',
-                      borderColor: 'var(--line)',
-                    }}
-                  />
-                  <NumericInput
-                    placeholder={r.tplSide === 'd' ? 'Isi Debit' : 'Debit'}
-                    value={r.d}
-                    disabled={r.tplSide === 'k'}
-                    autoFocus={Boolean(template && i === 0 && r.tplSide === 'd')}
-                    onChangeDigits={(d) =>
-                      setRows((prev) =>
-                        prev.map((row, idx) => (idx === i ? { ...row, d } : row))
-                      )
-                    }
-                    className={`!py-2 !px-2 !text-[13px] ${
-                      r.tplSide === 'd' ? '!border-[var(--in)]' : ''
-                    }`}
-                  />
-                  <NumericInput
-                    placeholder={r.tplSide === 'k' ? 'Isi Kredit' : 'Kredit'}
-                    value={r.k}
-                    disabled={r.tplSide === 'd'}
-                    autoFocus={Boolean(template && i === 0 && r.tplSide === 'k')}
-                    onChangeDigits={(k) =>
-                      setRows((prev) =>
-                        prev.map((row, idx) => (idx === i ? { ...row, k } : row))
-                      )
-                    }
-                    className={`!py-2 !px-2 !text-[13px] ${
-                      r.tplSide === 'k' ? '!border-[var(--out)]' : ''
-                    }`}
-                  />
-                  {rows.length > 2 ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRows((prev) => prev.filter((_, idx) => idx !== i))
-                      }
-                      className="text-center text-sm cursor-pointer"
-                      style={{ color: 'var(--out)' }}
-                    >
-                      ✕
-                    </button>
-                  ) : (
-                    <span />
-                  )}
+                Tambah data akun
+              </button>
+            </div>
+            <div className="text-right">
+              <b className="font-num text-[13px] block">{fmt(totalD)}</b>
+              {selisih < 0 && (
+                <div className="text-[11.5px] font-bold font-num" style={{ color: 'var(--out)' }}>
+                  Kurang {fmt(-selisih)}
                 </div>
-
-                {openSgIdx === i && !isExactMatch && (
-                  <div
-                    className="mt-1 rounded-xl border overflow-hidden"
-                    style={{
-                      backgroundColor: 'var(--card)',
-                      borderColor: 'var(--line)',
-                    }}
-                  >
-                    {matches.length ? (
-                      matches.map((a) => (
-                        <button
-                          key={a.id}
-                          type="button"
-                          onClick={() => {
-                            setRows((prev) =>
-                              prev.map((row, idx) =>
-                                idx === i ? { ...row, v: lbl(a) } : row
-                              )
-                            );
-                            setOpenSgIdx(null);
-                          }}
-                          className="w-full flex justify-between items-center px-3 py-2 text-left text-[13px] border-b last:border-b-0 hover:bg-[var(--bg)] cursor-pointer"
-                          style={{ borderColor: 'var(--line)' }}
-                        >
-                          <span>
-                            <b>[{a.kode}]</b> {a.nama}
-                          </span>
-                          <span
-                            className="text-[11.5px]"
-                            style={{ color: 'var(--mut)' }}
-                          >
-                            {pemilikLabel(S, a.pemilik)}
-                          </span>
-                        </button>
-                      ))
-                    ) : (
-                      <div
-                        className="px-3 py-2 text-[12px]"
-                        style={{ color: 'var(--mut)' }}
-                      >
-                        Akun tidak ditemukan untuk {uName(S, activeUser)} / Gabungan.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+              )}
+            </div>
+            <div className="text-right">
+              <b className="font-num text-[13px] block">{fmt(totalK)}</b>
+              {selisih > 0 && (
+                <div className="text-[11.5px] font-bold font-num" style={{ color: 'var(--out)' }}>
+                  Kurang {fmt(selisih)}
+                </div>
+              )}
+            </div>
+            <span />
+          </div>
         </div>
-
-        <div className="grid grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1fr)_26px] gap-1.5 mt-2.5 items-start">
-          <div>
-            <button
-              type="button"
-              onClick={() =>
-                setRows((prev) => [...prev, { v: '', d: '', k: '' }])
-              }
-              className="rounded-full border px-3 py-1.5 text-[12px] font-bold cursor-pointer"
-              style={{ borderColor: 'var(--line)', color: 'var(--acc)' }}
-            >
-              Tambah data akun
-            </button>
-          </div>
-          <div className="text-right">
-            <b className="font-num text-[13px] block">{fmt(totalD)}</b>
-            {selisih < 0 && (
-              <div className="text-[11.5px] font-bold font-num" style={{ color: 'var(--out)' }}>
-                Kurang {fmt(-selisih)}
-              </div>
-            )}
-          </div>
-          <div className="text-right">
-            <b className="font-num text-[13px] block">{fmt(totalK)}</b>
-            {selisih > 0 && (
-              <div className="text-[11.5px] font-bold font-num" style={{ color: 'var(--out)' }}>
-                Kurang {fmt(selisih)}
-              </div>
-            )}
-          </div>
-          <span />
-        </div>
-      </div>
+      )}
 
       {err && (
         <div className="text-[13px] font-bold mb-2" style={{ color: 'var(--out)' }}>

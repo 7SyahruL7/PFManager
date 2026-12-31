@@ -1,0 +1,351 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user profile linking a Google Auth account to its financial workspace.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified email address of the user."
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Active workspace ID linked to this account."
+        },
+        "preferredUserKey": {
+          "type": "string",
+          "enum": ["A", "B"],
+          "description": "Default in-app persona (A or B) for this Google account."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "email", "workspaceId", "preferredUserKey", "updatedAt"]
+    },
+    "JoinCode": {
+      "title": "JoinCode",
+      "description": "Lookup document mapping a secret join code to a workspace ID.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Secret join code shared between linked devices."
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target workspace ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID of the target workspace."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the join code was created."
+        }
+      },
+      "required": ["code", "workspaceId", "ownerUid", "createdAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Shared financial workspace metadata and configuration synced across linked devices.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable UID of the workspace creator."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the workspace."
+        },
+        "joinCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Secret code required for additional Google accounts to join this workspace."
+        },
+        "seq": {
+          "type": "number",
+          "description": "Monotonic numeric ID counter for app entities."
+        },
+        "users": {
+          "type": "object",
+          "description": "Display names for User A and User B."
+        },
+        "pins": {
+          "type": "array",
+          "description": "Legacy pinned account IDs."
+        },
+        "pinsU": {
+          "type": "object",
+          "description": "Per-user pinned account IDs ({ A: number[], B: number[] })."
+        },
+        "krit": {
+          "type": "object",
+          "description": "Account criteria groups (kas, hutang, piutang, tabungan, anggaran)."
+        },
+        "anggaran": {
+          "type": "object",
+          "description": "Monthly budget targets mapped by account ID string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["ownerUid", "name", "joinCode", "seq", "users", "pins", "pinsU", "krit", "anggaran", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Authorized member entry controlling access to a workspace and all its subcollections.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the member."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"],
+          "description": "Access role inside the workspace."
+        },
+        "userKey": {
+          "type": "string",
+          "enum": ["A", "B"],
+          "description": "In-app user slot (A or B) assigned to this member."
+        },
+        "joinCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Join code verified against the workspace on membership creation."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when membership was created."
+        }
+      },
+      "required": ["uid", "role", "userKey", "joinCode", "joinedAt"]
+    },
+    "AkunRecord": {
+      "title": "AkunRecord",
+      "description": "Chart of Accounts (COA) entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "kode": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "jenis": { "type": "number" },
+        "awal": { "type": "number" },
+        "pemilik": { "type": "string", "enum": ["all", "A", "B"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "kode", "nama", "jenis", "awal", "pemilik", "updatedAt"]
+    },
+    "OrangRecord": {
+      "title": "OrangRecord",
+      "description": "Debt/receivable contact entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "pemilik": { "type": "string", "enum": ["all", "A", "B"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nama", "pemilik", "updatedAt"]
+    },
+    "TrxRecord": {
+      "title": "TrxRecord",
+      "description": "Double-entry financial transaction record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "tgl": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "ket": { "type": "string", "maxLength": 500 },
+        "jenis": { "type": "string", "enum": ["u", "h", "p", "t", "s"] },
+        "user": { "type": "string", "enum": ["A", "B"] },
+        "orang": { "type": "number" },
+        "no": { "type": "string", "maxLength": 80 },
+        "inv": { "type": "string", "maxLength": 80 },
+        "ref": { "type": "string", "maxLength": 80 },
+        "hp": { "type": "object" },
+        "tf": { "type": "object" },
+        "rows": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tgl", "ket", "jenis", "user", "no", "ref", "rows", "updatedAt"]
+    },
+    "WishlistRecord": {
+      "title": "WishlistRecord",
+      "description": "Shared savings target wishlist item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "target": { "type": "number" },
+        "ket": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nama", "target", "ket", "updatedAt"]
+    },
+    "UserWishlistRecord": {
+      "title": "UserWishlistRecord",
+      "description": "Per-user wishlist item with link and price.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "user": { "type": "string", "enum": ["A", "B"] },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "link": { "type": "string", "maxLength": 600 },
+        "target": { "type": "number" },
+        "ket": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "user", "nama", "link", "target", "ket", "updatedAt"]
+    },
+    "TemplateRecord": {
+      "title": "TemplateRecord",
+      "description": "Saved transaction template per user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "user": { "type": "string", "enum": ["A", "B"] },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ket": { "type": "string", "maxLength": 400 },
+        "rows": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "user", "nama", "ket", "rows", "updatedAt"]
+    },
+    "AutoDebitRecord": {
+      "title": "AutoDebitRecord",
+      "description": "Recurring auto-debit transaction rule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "freq": { "type": "string", "enum": ["daily", "weekly", "monthly"] },
+        "day": { "type": "number" },
+        "weekday": { "type": "number" },
+        "user": { "type": "string", "enum": ["A", "B"] },
+        "ket": { "type": "string", "maxLength": 400 },
+        "rows": { "type": "array" },
+        "active": { "type": "boolean" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "lastPostedDate": { "type": "string", "maxLength": 20 },
+        "lastPostedMonth": { "type": "string", "maxLength": 20 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nama", "day", "user", "ket", "rows", "active", "updatedAt"]
+    },
+    "QuickNoteRecord": {
+      "title": "QuickNoteRecord",
+      "description": "Temporary quick expense note awaiting journaling.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "user": { "type": "string", "enum": ["A", "B"] },
+        "tgl": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "ket": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "nominal": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "user", "tgl", "ket", "nominal", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private Google account metadata pointing to the active workspaceId."
+    },
+    "/joinCodes/{code}": {
+      "schema": { "$ref": "#/entities/JoinCode" },
+      "description": "Secret join code lookup mapping to a workspaceId (get only, no list)."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Shared workspace configuration and metadata."
+    },
+    "/workspaces/{workspaceId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Workspace membership records gating all subcollection access."
+    },
+    "/workspaces/{workspaceId}/accounts/{akunId}": {
+      "schema": { "$ref": "#/entities/AkunRecord" },
+      "description": "Chart of Accounts records inside the workspace."
+    },
+    "/workspaces/{workspaceId}/contacts/{orangId}": {
+      "schema": { "$ref": "#/entities/OrangRecord" },
+      "description": "Debt/receivable contacts inside the workspace."
+    },
+    "/workspaces/{workspaceId}/transactions/{trxId}": {
+      "schema": { "$ref": "#/entities/TrxRecord" },
+      "description": "Double-entry financial transactions inside the workspace."
+    },
+    "/workspaces/{workspaceId}/wishlist/{wishId}": {
+      "schema": { "$ref": "#/entities/WishlistRecord" },
+      "description": "Shared savings target wishlist items."
+    },
+    "/workspaces/{workspaceId}/userWishlist/{wishId}": {
+      "schema": { "$ref": "#/entities/UserWishlistRecord" },
+      "description": "Per-user wishlist items."
+    },
+    "/workspaces/{workspaceId}/templates/{tplId}": {
+      "schema": { "$ref": "#/entities/TemplateRecord" },
+      "description": "Transaction templates per user."
+    },
+    "/workspaces/{workspaceId}/autoDebits/{ruleId}": {
+      "schema": { "$ref": "#/entities/AutoDebitRecord" },
+      "description": "Recurring auto-debit rules."
+    },
+    "/workspaces/{workspaceId}/quickNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/QuickNoteRecord" },
+      "description": "Temporary quick expense notes."
+    }
+  }
+}

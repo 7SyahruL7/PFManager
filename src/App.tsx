@@ -2,14 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeftRight,
-  ArrowDown,
-  ArrowUp,
+  ArrowUpDown,
   BarChart3,
   Bell,
   CalendarClock,
   Check,
   Download,
   FileText,
+  Heart,
   Home,
   LayoutTemplate,
   MoreVertical,
@@ -33,6 +33,7 @@ import type {
   TrxTemplate,
   UserFilter,
   UserKey,
+  UserWishlistItem,
   ViewName,
   WishlistItem,
 } from './types/finance';
@@ -51,10 +52,21 @@ import {
   saveState,
   saveTheme,
   setLoggedInUser,
+  sortAkunByKode,
   today,
   uName,
 } from './utils/accounting';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { auth, testConnection } from './firebase';
+import {
+  getUserPrivateProfile,
+  pushStateDiff,
+  rotateJoinCode,
+  subscribeWorkspaceState,
+  type WorkspaceMeta,
+} from './utils/cloudSync';
 import { NominalAnimScope, useLenisSmoothScroll } from './components/Animations';
+import { CloudGate } from './components/CloudGate';
 import { LoginScreen } from './components/LoginScreen';
 import { ReportBentoHub } from './components/ReportBentoHub';
 import { HomeView } from './components/Views/HomeView';
@@ -62,6 +74,7 @@ import { NeracaSaldoView } from './components/Views/NeracaSaldoView';
 import { BukuBesarView } from './components/Views/BukuBesarView';
 import { JurnalView } from './components/Views/JurnalView';
 import { TabunganView } from './components/Views/TabunganView';
+import { WishlistView } from './components/Views/WishlistView';
 import { AnggaranView, InputAnggaranModal } from './components/Views/AnggaranView';
 import {
   BebanView,
@@ -76,6 +89,7 @@ import {
   TransferModal,
 } from './components/Modals/TransferAndTabunganModals';
 import {
+  AddUserWishlistModal,
   AddWishlistModal,
   AkunModal,
   DetailBBModal,
@@ -89,6 +103,7 @@ import {
   TemaModal,
 } from './components/Modals/SettingsModals';
 import { AutoDebitModal } from './components/Modals/AutoDebitModal';
+import { CloudSyncModal, type SyncStatus } from './components/Modals/CloudSyncModal';
 import { NotifNotesModal } from './components/Modals/NotifNotesModal';
 
 type ActiveModal =
@@ -105,10 +120,11 @@ type ActiveModal =
   | { type: 'transfer'; user: UserKey; editObj?: Trx | null }
   | { type: 'tabungan'; user: UserKey }
   | { type: 'add_wishlist'; editItem?: WishlistItem | null }
+  | { type: 'add_user_wishlist'; editItem?: UserWishlistItem | null }
   | { type: 'input_anggaran' }
   | { type: 'autodebit' }
   | { type: 'notif_notes' }
-  | { type: 'pins' }
+  | { type: 'pins'; sheet: UserKey }
   | { type: 'akun' }
   | { type: 'orang' }
   | { type: 'krit'; g: keyof Kriteria }
@@ -117,7 +133,8 @@ type ActiveModal =
   | { type: 'export' }
   | { type: 'tema' }
   | { type: 'bb'; id: number }
-  | { type: 'flow'; pid: number; kind: 'h' | 'p' };
+  | { type: 'flow'; pid: number; kind: 'h' | 'p' }
+  | { type: 'cloud_sync' };
 
 type ActiveDialog =
   | null
@@ -131,6 +148,7 @@ const TITLES: Record<ViewName, string> = {
   bb_detail: 'Buku Besar',
   jurnal: 'Keseluruhan Jurnal',
   tabungan: 'Tabungan Bersama',
+  wishlist: 'Wishlist Per User',
   hp: 'Hutang & Piutang',
   lap: 'Laporan Keuangan',
   dh: 'Daftar Hutang & Piutang',
@@ -148,6 +166,7 @@ const VIEW_EXCEL_MAP: Partial<Record<ViewName, { keys: string[]; label: string }
   bn: { keys: ['bn'], label: 'Laporan-Beban' },
   anggaran: { keys: ['anggaran'], label: 'Laporan-Anggaran' },
   tabungan: { keys: ['tabungan'], label: 'Tabungan-Bersama' },
+  wishlist: { keys: ['wishlist'], label: 'Wishlist-Per-User' },
 };
 
 export default function App() {
@@ -182,14 +201,43 @@ export default function App() {
   const [modal, setModal] = useState<ActiveModal>(null);
   const [dialog, setDialog] = useState<ActiveDialog>(null);
 
+  // Cloud auth & real-time Firestore sync state
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [workspaceChecked, setWorkspaceChecked] = useState(false);
+  const [workspaceMeta, setWorkspaceMeta] = useState<WorkspaceMeta | null>(null);
+  const [cloudHydrated, setCloudHydrated] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('synced');
+  const [syncError, setSyncError] = useState('');
+  const [gateError, setGateError] = useState('');
+  const [checkNonce, setCheckNonce] = useState(0);
+
+  const stateRef = useRef<FinanceState>(S);
+  const lastSyncedStateRef = useRef<FinanceState>(S);
+  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const autoDebitCheckedWsRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    stateRef.current = S;
+  }, [S]);
+
   useEffect(() => {
     applyThemeVars(theme);
   }, [theme]);
 
   useEffect(() => {
+    testConnection().then((ok) => {
+      if (!ok) setSyncStatus('offline');
+    });
+  }, []);
+
+  useEffect(() => {
     loadFromGoogleScript().then(({ hydrated }) => {
       if (hydrated) {
-        setS(loadState());
+        const loaded = loadState();
+        stateRef.current = loaded;
+        setS(loaded);
         const t = loadTheme();
         setTheme(t);
         applyThemeVars(t);
@@ -198,30 +246,153 @@ export default function App() {
     });
   }, []);
 
-  const updateState = useCallback((updater: (prev: FinanceState) => FinanceState) => {
-    setS((prev) => {
-      const next = updater(prev);
-      saveState(next);
-      return next;
+  // Firebase Google Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setGoogleUser(u);
+      setAuthReady(true);
+      if (!u) {
+        setWorkspaceId(null);
+        setWorkspaceMeta(null);
+        setCloudHydrated(false);
+        setWorkspaceChecked(true);
+        setGateError('');
+        autoDebitCheckedWsRef.current = null;
+      } else {
+        setWorkspaceChecked(false);
+        setGateError('');
+      }
     });
+    return () => unsub();
   }, []);
 
-  // Automatically post due monthly auto-debits on load/login
+  // Resolve active workspace for signed-in Google account
   useEffect(() => {
-    if (!activeUser) return;
-    const res = processDueAutoDebits(loadState(), today());
+    if (!googleUser) return;
+    let cancelled = false;
+    setWorkspaceChecked(false);
+    setGateError('');
+    getUserPrivateProfile(googleUser.uid)
+      .then((profile) => {
+        if (cancelled) return;
+        setWorkspaceId(profile?.workspaceId || null);
+        setWorkspaceChecked(true);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setGateError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memeriksa ruang keuangan cloud.'
+        );
+        setWorkspaceChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [googleUser, checkNonce]);
+
+  // Subscribe to real-time Firestore workspace data
+  useEffect(() => {
+    if (!googleUser || !workspaceId) return;
+    setCloudHydrated(false);
+    setGateError('');
+    const unsub = subscribeWorkspaceState(workspaceId, {
+      onReady: (remoteState, meta) => {
+        stateRef.current = remoteState;
+        lastSyncedStateRef.current = remoteState;
+        setS(remoteState);
+        saveState(remoteState);
+        setWorkspaceMeta(meta);
+        setCloudHydrated(true);
+        setSyncStatus('synced');
+        setSyncError('');
+      },
+      onUpdate: (remoteState, meta) => {
+        stateRef.current = remoteState;
+        lastSyncedStateRef.current = remoteState;
+        setS(remoteState);
+        saveState(remoteState);
+        setWorkspaceMeta(meta);
+        setSyncStatus('synced');
+        setSyncError('');
+      },
+      onError: (msg) => {
+        setSyncStatus('error');
+        setSyncError(msg);
+        setGateError(msg);
+      },
+    });
+    return () => unsub();
+  }, [googleUser, workspaceId, checkNonce]);
+
+  const queueCloudPush = useCallback(
+    (wsId: string, prevSnap: FinanceState, nextSnap: FinanceState) => {
+      setSyncStatus('syncing');
+      writeChainRef.current = writeChainRef.current
+        .then(async () => {
+          await pushStateDiff(wsId, prevSnap, nextSnap);
+          setSyncStatus('synced');
+          setSyncError('');
+        })
+        .catch((err) => {
+          setSyncStatus('error');
+          setSyncError(
+            err instanceof Error
+              ? err.message
+              : 'Gagal menyimpan perubahan ke cloud.'
+          );
+        });
+    },
+    []
+  );
+
+  const updateState = useCallback(
+    (updater: (prev: FinanceState) => FinanceState) => {
+      const prev = stateRef.current;
+      const next = updater(prev);
+      stateRef.current = next;
+      saveState(next);
+      setS(next);
+      if (workspaceId && cloudHydrated) {
+        const diffBase = lastSyncedStateRef.current;
+        lastSyncedStateRef.current = next;
+        queueCloudPush(workspaceId, diffBase, next);
+      }
+    },
+    [workspaceId, cloudHydrated, queueCloudPush]
+  );
+
+  // Automatically post due auto-debits once cloud hydration completes
+  useEffect(() => {
+    if (!activeUser || !workspaceId || !cloudHydrated) return;
+    if (autoDebitCheckedWsRef.current === workspaceId) return;
+    autoDebitCheckedWsRef.current = workspaceId;
+    const prev = stateRef.current;
+    const res = processDueAutoDebits(prev, today());
     if (res.postedNames.length > 0) {
-      setS(res.nextState);
+      stateRef.current = res.nextState;
       saveState(res.nextState);
+      setS(res.nextState);
+      const diffBase = lastSyncedStateRef.current;
+      lastSyncedStateRef.current = res.nextState;
+      queueCloudPush(workspaceId, diffBase, res.nextState);
       setDialog({
         type: 'success',
         msg: `Auto debit otomatis dicatat: ${res.postedNames.join(', ')}`,
       });
     }
-  }, [activeUser]);
+  }, [activeUser, workspaceId, cloudHydrated, queueCloudPush]);
 
   // Smooth scrolling via Lenis + GSAP ScrollTrigger sync
-  useLenisSmoothScroll(Boolean(activeUser), [view, homeSheet, lapMode, S.trx.length, S.wishlist.length]);
+  useLenisSmoothScroll(Boolean(activeUser), [
+    view,
+    homeSheet,
+    lapMode,
+    S.trx.length,
+    S.wishlist.length,
+    (S.userWishlist || []).length,
+  ]);
 
   const setPerPreset = (k: 'w' | 'm' | 'l' | 'y') => {
     const iso = (x: Date) =>
@@ -528,7 +699,7 @@ export default function App() {
     setDialog({
       type: 'confirm',
       title: 'Hapus target?',
-      msg: 'Target wishlist ini akan dihapus.',
+      msg: 'Target wishlist bersama ini akan dihapus.',
       yesLabel: 'Hapus',
       onYes: () => {
         updateState((prev) => ({
@@ -539,13 +710,81 @@ export default function App() {
     });
   };
 
-  const handleTogglePin = (id: number) => {
-    updateState((prev) => ({
-      ...prev,
-      pins: prev.pins.includes(id)
-        ? prev.pins.filter((p) => p !== id)
-        : [...prev.pins, id],
-    }));
+  const handleSaveUserWishlist = (payload: {
+    user: UserKey;
+    nama: string;
+    link: string;
+    target: number;
+    ket: string;
+    editId?: number;
+  }) => {
+    if (!activeUser) return;
+    const owner: UserKey = activeUser;
+    const { nama, link, target, ket, editId } = payload;
+    if (editId) {
+      updateState((prev) => ({
+        ...prev,
+        userWishlist: (prev.userWishlist || []).map((w) =>
+          w.id === editId && (w.user || 'A') === owner
+            ? { ...w, user: owner, nama, link, target, ket }
+            : w
+        ),
+      }));
+      showSuccess(`Wishlist ${nama} (${uName(S, owner)}) diperbarui`);
+      return;
+    }
+    updateState((prev) => {
+      const nextSeq = prev.seq + 1;
+      return {
+        ...prev,
+        seq: nextSeq,
+        userWishlist: [
+          ...(prev.userWishlist || []),
+          { id: nextSeq, user: owner, nama, link, target, ket },
+        ],
+      };
+    });
+    showSuccess(`${nama} ditambahkan ke wishlist ${uName(S, owner)}`);
+  };
+
+  const handleDeleteUserWishlist = (id: number) => {
+    if (!activeUser) return;
+    const targetItem = (S.userWishlist || []).find((w) => w.id === id);
+    if (!targetItem || (targetItem.user || 'A') !== activeUser) return;
+    setDialog({
+      type: 'confirm',
+      title: 'Hapus barang wishlist?',
+      msg: 'Barang ini akan dihapus dari daftar wishlist Anda.',
+      yesLabel: 'Hapus',
+      onYes: () => {
+        updateState((prev) => ({
+          ...prev,
+          userWishlist: (prev.userWishlist || []).filter(
+            (w) => !(w.id === id && (w.user || 'A') === activeUser)
+          ),
+        }));
+      },
+    });
+  };
+
+  const handleTogglePin = (id: number, targetSheet?: UserKey) => {
+    if (!activeUser) return;
+    const sheet: UserKey = targetSheet || activeUser;
+    if (sheet !== activeUser) return;
+    updateState((prev) => {
+      const cur = prev.pinsU?.[sheet] || [];
+      const next = cur.includes(id)
+        ? cur.filter((p) => p !== id)
+        : [...cur, id];
+      return {
+        ...prev,
+        pinsU: {
+          A: prev.pinsU?.A || [],
+          B: prev.pinsU?.B || [],
+          [sheet]: next,
+        },
+      };
+    });
   };
 
   const handleSaveAkunList = (nextAkun: Akun[], nextSeq: number) => {
@@ -559,8 +798,12 @@ export default function App() {
       return {
         ...prev,
         seq: Math.max(prev.seq, nextSeq),
-        akun: nextAkun,
+        akun: sortAkunByKode(nextAkun),
         pins: prev.pins.filter((id) => validIds.has(id)),
+        pinsU: {
+          A: (prev.pinsU?.A || []).filter((id) => validIds.has(id)),
+          B: (prev.pinsU?.B || []).filter((id) => validIds.has(id)),
+        },
         krit: {
           kas: prev.krit.kas.filter((id) => validIds.has(id)),
           hutang: prev.krit.hutang.filter((id) => validIds.has(id)),
@@ -612,6 +855,81 @@ export default function App() {
     setActiveUser(null);
   };
 
+  const handleSignOutGoogle = async () => {
+    setModal(null);
+    setDrawerOpen(false);
+    setRadOpen(false);
+    setReportHubOpen(false);
+    await signOut(auth);
+  };
+
+  const handleRotateJoinCode = async (): Promise<string> => {
+    if (!googleUser || !workspaceId || !workspaceMeta) {
+      throw new Error('Ruang cloud belum siap.');
+    }
+    const nextCode = await rotateJoinCode(
+      googleUser,
+      workspaceId,
+      workspaceMeta.joinCode
+    );
+    setWorkspaceMeta((prev) => (prev ? { ...prev, joinCode: nextCode } : prev));
+    return nextCode;
+  };
+
+  if (!authReady || (googleUser && !workspaceChecked)) {
+    return (
+      <CloudGate
+        mode="checking"
+        user={googleUser}
+        onWorkspaceReady={() => {}}
+      />
+    );
+  }
+
+  if (!googleUser) {
+    return (
+      <CloudGate
+        mode="unauthenticated"
+        user={null}
+        errorMessage={gateError}
+        onWorkspaceReady={() => {}}
+      />
+    );
+  }
+
+  if (!workspaceId) {
+    return (
+      <CloudGate
+        mode="needs_workspace"
+        user={googleUser}
+        errorMessage={gateError}
+        onRetry={() => setCheckNonce((n) => n + 1)}
+        onWorkspaceReady={({ workspaceId: wsId, seedMeta, seedState }) => {
+          if (seedMeta) setWorkspaceMeta(seedMeta);
+          if (seedState) {
+            stateRef.current = seedState;
+            lastSyncedStateRef.current = seedState;
+            setS(seedState);
+            saveState(seedState);
+          }
+          setWorkspaceId(wsId);
+        }}
+      />
+    );
+  }
+
+  if (!cloudHydrated) {
+    return (
+      <CloudGate
+        mode="hydrating"
+        user={googleUser}
+        errorMessage={gateError}
+        onRetry={() => setCheckNonce((n) => n + 1)}
+        onWorkspaceReady={() => {}}
+      />
+    );
+  }
+
   if (!activeUser) {
     return (
       <LoginScreen
@@ -631,13 +949,12 @@ export default function App() {
 
   // Full 360-degree radial coordinates around the screen center!
   const radDefs: Array<{
-    key: 'u' | 'h' | 'p' | 't' | 's' | 'tpl' | 'ad';
+    key: 'u' | 'h' | 't' | 's' | 'tpl' | 'ad';
     label: string;
     icon: React.ReactNode;
   }> = [
     { key: 'u', label: 'Umum', icon: <FileText size={20} /> },
-    { key: 'h', label: 'Hutang', icon: <ArrowDown size={20} /> },
-    { key: 'p', label: 'Piutang', icon: <ArrowUp size={20} /> },
+    { key: 'h', label: 'Hutang/Piutang', icon: <ArrowUpDown size={20} /> },
     { key: 't', label: 'Transfer', icon: <ArrowLeftRight size={20} /> },
     { key: 's', label: 'Tabungan', icon: <PiggyBank size={20} /> },
     { key: 'tpl', label: 'Template', icon: <LayoutTemplate size={20} /> },
@@ -667,7 +984,7 @@ export default function App() {
         <div className="max-w-[1160px] mx-auto flex items-center justify-between px-4 py-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <span
-              className="w-9 h-9 rounded-xl grid place-items-center shrink-0 shadow-sm moving-border-tile"
+              className="w-9 h-9 rounded-xl grid place-items-center shrink-0 shadow-sm"
               style={{ backgroundColor: 'var(--hero)', color: 'var(--gold)' }}
             >
               <Wallet size={19} className="float-gentle" />
@@ -782,23 +1099,17 @@ export default function App() {
         {view === 'home' && (
           <HomeView
             S={S}
+            activeUser={activeUser}
             homeSheet={homeSheet}
             setHomeSheet={setHomeSheet}
             per={per}
             setPer={setPer}
             setPerPreset={setPerPreset}
-            onNavigate={(v) => {
-              setReportHubOpen(false);
-              setView(v);
-            }}
-            onOpenReportHub={() => {
-              setRadOpen(false);
-              setReportHubOpen(true);
-            }}
-            onOpenAutoDebit={() => setModal({ type: 'autodebit' })}
             onOpenKrit={(g) => setModal({ type: 'krit', g })}
-            onOpenPinModal={() => setModal({ type: 'pins' })}
-            onTogglePin={handleTogglePin}
+            onOpenPinModal={(sheet) => {
+              if (sheet === activeUser) setModal({ type: 'pins', sheet });
+            }}
+            onTogglePin={(id, sheet) => handleTogglePin(id, sheet)}
             onOpenBB={(id) => setModal({ type: 'bb', id })}
             onOpenDaftar={(k) => {
               setDl((prev) => ({ ...prev, k }));
@@ -840,6 +1151,22 @@ export default function App() {
               setModal({ type: 'add_wishlist', editItem: item })
             }
             onDeleteWishlist={handleDeleteWishlist}
+          />
+        )}
+
+        {view === 'wishlist' && (
+          <WishlistView
+            S={S}
+            activeUser={activeUser}
+            onOpenAddWishlist={() => setModal({ type: 'add_user_wishlist' })}
+            onEditWishlist={(item) => {
+              if ((item.user || 'A') !== activeUser) return;
+              setModal({
+                type: 'add_user_wishlist',
+                editItem: item,
+              });
+            }}
+            onDeleteWishlist={handleDeleteUserWishlist}
           />
         )}
 
@@ -888,10 +1215,10 @@ export default function App() {
         </NominalAnimScope>
       </main>
 
-      {/* Bottom Floating Navigation Dock: Menu Utama, Anggaran, +, Laporan, Tabungan */}
+      {/* Bottom Floating Navigation Dock: Menu Utama, +, Anggaran, Laporan, Wishlist, Tabungan */}
       <nav
         aria-label="Navigasi utama"
-        className={`fixed bottom-2.5 left-2.5 right-2.5 max-w-[680px] mx-auto grid grid-cols-5 items-center gap-1 rounded-[26px] border px-2 py-1.5 shadow-[0_14px_34px_rgba(10,22,46,0.34)] transition-transform ${
+        className={`fixed bottom-2.5 left-2.5 right-2.5 max-w-[720px] mx-auto grid grid-cols-6 items-center gap-0.5 sm:gap-1 rounded-[26px] border px-1.5 sm:px-2 py-1.5 shadow-[0_14px_34px_rgba(10,22,46,0.34)] transition-transform ${
           radOpen || reportHubOpen ? 'z-[24]' : 'z-12'
         }`}
         style={{
@@ -899,10 +1226,6 @@ export default function App() {
           borderColor: 'rgba(255,255,255,0.14)',
         }}
       >
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 rounded-[26px] pointer-events-none moving-border-hero"
-        />
         {/* 1. Menu Utama */}
         <button
           type="button"
@@ -911,7 +1234,7 @@ export default function App() {
             setRadOpen(false);
             setView('home');
           }}
-          className="min-h-[44px] rounded-[18px] py-1 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all whitespace-nowrap"
+          className="min-h-[44px] rounded-[16px] py-1 px-0.5 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all whitespace-nowrap"
           style={{
             color: view === 'home' && !reportHubOpen ? 'var(--gold)' : 'var(--ht)',
             opacity: view === 'home' && !reportHubOpen ? 1 : 0.8,
@@ -920,32 +1243,11 @@ export default function App() {
               view === 'home' && !reportHubOpen ? 'rgba(255,255,255,0.14)' : 'transparent',
           }}
         >
-          <Home size={17} />
-          <span className="text-[10px] leading-none">Menu Utama</span>
+          <Home size={16} />
+          <span className="text-[9px] sm:text-[10px] leading-none">Menu Utama</span>
         </button>
 
-        {/* 2. Anggaran (di samping Menu Utama) */}
-        <button
-          type="button"
-          onClick={() => {
-            setReportHubOpen(false);
-            setRadOpen(false);
-            setView('anggaran');
-          }}
-          className="min-h-[44px] rounded-[18px] py-1 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all whitespace-nowrap"
-          style={{
-            color: view === 'anggaran' && !reportHubOpen ? 'var(--gold)' : 'var(--ht)',
-            opacity: view === 'anggaran' && !reportHubOpen ? 1 : 0.8,
-            fontWeight: view === 'anggaran' && !reportHubOpen ? 700 : 500,
-            backgroundColor:
-              view === 'anggaran' && !reportHubOpen ? 'rgba(255,255,255,0.14)' : 'transparent',
-          }}
-        >
-          <Target size={17} />
-          <span className="text-[10px] leading-none">Anggaran</span>
-        </button>
-
-        {/* 3. Tombol + (Entry Transaksi Radial) */}
+        {/* 2. Tombol + (Entry Transaksi Radial) di sebelah Menu Utama */}
         <div className="flex justify-center relative z-10">
           <button
             ref={fabbRef}
@@ -953,7 +1255,7 @@ export default function App() {
             onClick={onFabClick}
             aria-label="Entry Transaksi"
             title="Entry Transaksi"
-            className={`relative w-[50px] h-[50px] rounded-full -mt-4 grid place-items-center shadow-[0_8px_18px_rgba(0,0,0,0.34)] cursor-pointer transition-all duration-200 border-4 ${
+            className={`relative w-[44px] h-[44px] sm:w-[48px] sm:h-[48px] rounded-full -mt-3.5 grid place-items-center shadow-[0_8px_18px_rgba(0,0,0,0.34)] cursor-pointer transition-all duration-200 border-4 ${
               radOpen ? 'opacity-0 pointer-events-none scale-75' : 'opacity-100 scale-100'
             }`}
             style={{
@@ -971,9 +1273,30 @@ export default function App() {
                 style={{ border: '2px solid var(--gold)' }}
               />
             )}
-            <Plus size={24} strokeWidth={2.6} />
+            <Plus size={22} strokeWidth={2.6} />
           </button>
         </div>
+
+        {/* 3. Anggaran */}
+        <button
+          type="button"
+          onClick={() => {
+            setReportHubOpen(false);
+            setRadOpen(false);
+            setView('anggaran');
+          }}
+          className="min-h-[44px] rounded-[16px] py-1 px-0.5 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all whitespace-nowrap"
+          style={{
+            color: view === 'anggaran' && !reportHubOpen ? 'var(--gold)' : 'var(--ht)',
+            opacity: view === 'anggaran' && !reportHubOpen ? 1 : 0.8,
+            fontWeight: view === 'anggaran' && !reportHubOpen ? 700 : 500,
+            backgroundColor:
+              view === 'anggaran' && !reportHubOpen ? 'rgba(255,255,255,0.14)' : 'transparent',
+          }}
+        >
+          <Target size={16} />
+          <span className="text-[9px] sm:text-[10px] leading-none">Anggaran</span>
+        </button>
 
         {/* 4. Tombol Laporan (Cascading Bento Grid Hub) */}
         {(() => {
@@ -989,7 +1312,7 @@ export default function App() {
                 setReportHubOpen((prev) => !prev);
               }}
               aria-expanded={reportHubOpen}
-              className="min-h-[44px] rounded-[18px] py-1 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all whitespace-nowrap"
+              className="min-h-[44px] rounded-[16px] py-1 px-0.5 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all whitespace-nowrap"
               style={{
                 color: on ? 'var(--gold)' : 'var(--ht)',
                 opacity: on ? 1 : 0.8,
@@ -997,13 +1320,34 @@ export default function App() {
                 backgroundColor: on ? 'rgba(255,255,255,0.14)' : 'transparent',
               }}
             >
-              <BarChart3 size={17} />
-              <span className="text-[10px] leading-none">Laporan</span>
+              <BarChart3 size={16} />
+              <span className="text-[9px] sm:text-[10px] leading-none">Laporan</span>
             </button>
           );
         })()}
 
-        {/* 5. Tabungan */}
+        {/* 5. Wishlist Per User (sebelah Laporan & Tabungan) */}
+        <button
+          type="button"
+          onClick={() => {
+            setReportHubOpen(false);
+            setRadOpen(false);
+            setView('wishlist');
+          }}
+          className="min-h-[44px] rounded-[16px] py-1 px-0.5 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all whitespace-nowrap"
+          style={{
+            color: view === 'wishlist' && !reportHubOpen ? 'var(--gold)' : 'var(--ht)',
+            opacity: view === 'wishlist' && !reportHubOpen ? 1 : 0.8,
+            fontWeight: view === 'wishlist' && !reportHubOpen ? 700 : 500,
+            backgroundColor:
+              view === 'wishlist' && !reportHubOpen ? 'rgba(255,255,255,0.14)' : 'transparent',
+          }}
+        >
+          <Heart size={16} />
+          <span className="text-[9px] sm:text-[10px] leading-none">Wishlist</span>
+        </button>
+
+        {/* 6. Tabungan */}
         <button
           type="button"
           onClick={() => {
@@ -1011,7 +1355,7 @@ export default function App() {
             setRadOpen(false);
             setView('tabungan');
           }}
-          className="min-h-[44px] rounded-[18px] py-1 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all whitespace-nowrap"
+          className="min-h-[44px] rounded-[16px] py-1 px-0.5 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all whitespace-nowrap"
           style={{
             color: view === 'tabungan' && !reportHubOpen ? 'var(--gold)' : 'var(--ht)',
             opacity: view === 'tabungan' && !reportHubOpen ? 1 : 0.8,
@@ -1020,8 +1364,8 @@ export default function App() {
               view === 'tabungan' && !reportHubOpen ? 'rgba(255,255,255,0.14)' : 'transparent',
           }}
         >
-          <PiggyBank size={17} />
-          <span className="text-[10px] leading-none">Tabungan</span>
+          <PiggyBank size={16} />
+          <span className="text-[9px] sm:text-[10px] leading-none">Tabungan</span>
         </button>
       </nav>
 
@@ -1160,6 +1504,7 @@ export default function App() {
 
               {(
                 [
+                  ['cloud_sync', 'Sinkronisasi Perangkat'],
                   ['rename_users', 'Ubah Nama User & Password'],
                   ['akun', 'Daftar Akun (Pemilik & Impor)'],
                   ['krit', 'Kriteria Akun'],
@@ -1173,7 +1518,8 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setDrawerOpen(false);
-                    if (action === 'rename_users') setModal({ type: 'rename_users' });
+                    if (action === 'cloud_sync') setModal({ type: 'cloud_sync' });
+                    else if (action === 'rename_users') setModal({ type: 'rename_users' });
                     else if (action === 'akun') setModal({ type: 'akun' });
                     else if (action === 'krit') setModal({ type: 'krit_edit' });
                     else if (action === 'orang') setModal({ type: 'orang' });
@@ -1233,6 +1579,11 @@ export default function App() {
                   quickNote={modal.quickNote}
                   onClose={() => setModal(null)}
                   onCommit={handleCommitTrx}
+                  onSwitchMode={(nextMode) =>
+                    setModal((prev) =>
+                      prev?.type === 'trx' ? { ...prev, mode: nextMode } : prev
+                    )
+                  }
                 />
               )}
 
@@ -1314,7 +1665,8 @@ export default function App() {
               {modal.type === 'pins' && (
                 <PinModal
                   S={S}
-                  onTogglePin={handleTogglePin}
+                  sheet={modal.sheet}
+                  onTogglePin={(id) => handleTogglePin(id, modal.sheet)}
                   onClose={() => setModal(null)}
                 />
               )}
@@ -1323,6 +1675,16 @@ export default function App() {
                 <AddWishlistModal
                   editItem={modal.editItem}
                   onSave={handleSaveWishlist}
+                  onClose={() => setModal(null)}
+                />
+              )}
+
+              {modal.type === 'add_user_wishlist' && (
+                <AddUserWishlistModal
+                  S={S}
+                  activeUser={activeUser}
+                  editItem={modal.editItem}
+                  onSave={handleSaveUserWishlist}
                   onClose={() => setModal(null)}
                 />
               )}
@@ -1413,6 +1775,18 @@ export default function App() {
                   S={S}
                   pid={modal.pid}
                   kind={modal.kind}
+                  onClose={() => setModal(null)}
+                />
+              )}
+
+              {modal.type === 'cloud_sync' && googleUser && (
+                <CloudSyncModal
+                  googleUser={googleUser}
+                  meta={workspaceMeta}
+                  syncStatus={syncStatus}
+                  syncError={syncError}
+                  onRotateCode={handleRotateJoinCode}
+                  onSignOutGoogle={handleSignOutGoogle}
                   onClose={() => setModal(null)}
                 />
               )}
