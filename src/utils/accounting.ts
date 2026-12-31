@@ -433,6 +433,9 @@ export function getAkun(S: FinanceState, id: number): Akun | undefined {
   return S.akun.find((a) => a.id === id);
 }
 
+const shouldIncludeAwal = (a: Akun, userFilter: UserFilter): boolean =>
+  userFilter === 'all' || a.pemilik === userFilter;
+
 export function ledger(
   S: FinanceState,
   id: number,
@@ -440,7 +443,7 @@ export function ledger(
 ): { saldo: number; out: Array<{ t: Trx; r: { a: number; d: number; k: number }; s: number }> } {
   const a = getAkun(S, id);
   if (!a) return { saldo: 0, out: [] };
-  let s = userFilter === 'all' ? a.awal || 0 : 0;
+  let s = shouldIncludeAwal(a, userFilter) ? a.awal || 0 : 0;
   const out: Array<{ t: Trx; r: { a: number; d: number; k: number }; s: number }> = [];
   [...S.trx]
     .filter((t) => matchUser(t.user, userFilter))
@@ -462,7 +465,7 @@ export function saldoAt(
   dt: string,
   userFilter: UserFilter = 'all'
 ): number {
-  let s = userFilter === 'all' ? a.awal || 0 : 0;
+  let s = shouldIncludeAwal(a, userFilter) ? a.awal || 0 : 0;
   S.trx.forEach((t) => {
     if (t.tgl <= dt && matchUser(t.user, userFilter)) {
       t.rows.forEach((r) => {
@@ -625,7 +628,9 @@ export function tabunganUserBreakdown(S: FinanceState): {
   accs.forEach((a) => {
     A += ledger(S, a.id, 'A').saldo;
     B += ledger(S, a.id, 'B').saldo;
-    saldoAwal += a.awal || 0;
+    if (!a.pemilik || a.pemilik === 'all') {
+      saldoAwal += a.awal || 0;
+    }
   });
   return { A, B, saldoAwal, total: A + B + saldoAwal };
 }
