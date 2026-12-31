@@ -40,6 +40,7 @@ import type {
 import {
   addDays,
   applyThemeVars,
+  authUsersGet,
   buildAutoDebitTrx,
   createQuickNoteId,
   exportToExcel,
@@ -51,6 +52,7 @@ import {
   processDueAutoDebits,
   saveState,
   saveTheme,
+  setAuthUsersCache,
   setLoggedInUser,
   sortAkunByKode,
   today,
@@ -62,6 +64,7 @@ import {
   getUserPrivateProfile,
   pushStateDiff,
   rotateJoinCode,
+  saveWorkspaceLocalAuth,
   subscribeWorkspaceState,
   type WorkspaceMeta,
 } from './utils/cloudSync';
@@ -299,6 +302,15 @@ export default function App() {
     setGateError('');
     const unsub = subscribeWorkspaceState(workspaceId, {
       onReady: (remoteState, meta) => {
+        if (meta.localAuth) {
+          setAuthUsersCache(meta.localAuth);
+        } else {
+          const localOnly = authUsersGet();
+          if (localOnly) {
+            saveWorkspaceLocalAuth(workspaceId, localOnly).catch(() => {});
+            meta = { ...meta, localAuth: localOnly };
+          }
+        }
         stateRef.current = remoteState;
         lastSyncedStateRef.current = remoteState;
         setS(remoteState);
@@ -309,6 +321,9 @@ export default function App() {
         setSyncError('');
       },
       onUpdate: (remoteState, meta) => {
+        if (meta.localAuth) {
+          setAuthUsersCache(meta.localAuth);
+        }
         stateRef.current = remoteState;
         lastSyncedStateRef.current = remoteState;
         setS(remoteState);
@@ -935,6 +950,13 @@ export default function App() {
       <LoginScreen
         userNames={S.users}
         pendingNotesCount={S.quickNotes.length}
+        authUsers={workspaceMeta?.localAuth || null}
+        onAuthSaved={(saved) => {
+          setWorkspaceMeta((prev) => (prev ? { ...prev, localAuth: saved } : prev));
+          if (workspaceId) {
+            saveWorkspaceLocalAuth(workspaceId, saved).catch(() => {});
+          }
+        }}
         onAddQuickNote={handleAddQuickNote}
         onSuccess={(user) => {
           setActiveUser(user);
@@ -1739,6 +1761,13 @@ export default function App() {
                   S={S}
                   onSaveUsersAndAuth={(A, B) => {
                     updateState((prev) => ({ ...prev, users: { A, B } }));
+                    const updatedAuth = authUsersGet();
+                    if (updatedAuth && workspaceId) {
+                      setWorkspaceMeta((prev) =>
+                        prev ? { ...prev, localAuth: updatedAuth } : prev
+                      );
+                      saveWorkspaceLocalAuth(workspaceId, updatedAuth).catch(() => {});
+                    }
                     setModal(null);
                     showSuccess(`Nama user & login diperbarui: ${A} & ${B}`);
                   }}

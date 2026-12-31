@@ -1107,6 +1107,12 @@ export function authUsersGet(): AuthUsersMap | null {
   }
 }
 
+export function setAuthUsersCache(map: AuthUsersMap | null): void {
+  if (map && map.A?.u && map.A?.h && map.B?.u && map.B?.h) {
+    storageSet(AU2, JSON.stringify(map));
+  }
+}
+
 export function hasAuthConfigured(): boolean {
   return Boolean(authUsersGet() || authGet());
 }

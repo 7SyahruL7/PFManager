@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -27,7 +28,12 @@ import type {
   WishlistItem,
 } from '../types/finance';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { createDefaultState, sortAkunByKode } from './accounting';
+import {
+  authUsersGet,
+  createDefaultState,
+  sortAkunByKode,
+  type AuthUsersMap,
+} from './accounting';
 
 export interface UserPrivateProfile {
   uid: string;
@@ -47,6 +53,37 @@ export interface WorkspaceMeta {
   pinsU: { A: number[]; B: number[] };
   krit: Kriteria;
   anggaran: Record<number, AnggaranItem>;
+  localAuth?: AuthUsersMap | null;
+}
+
+function parseLocalAuth(raw: unknown): AuthUsersMap | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as { A?: { u?: unknown; h?: unknown }; B?: { u?: unknown; h?: unknown } };
+  const uA = typeof obj.A?.u === 'string' ? obj.A.u.trim() : '';
+  const hA = typeof obj.A?.h === 'string' ? obj.A.h.trim() : '';
+  const uB = typeof obj.B?.u === 'string' ? obj.B.u.trim() : '';
+  const hB = typeof obj.B?.h === 'string' ? obj.B.h.trim() : '';
+  if (!uA || !hA || !uB || !hB) return null;
+  return { A: { u: uA, h: hA }, B: { u: uB, h: hB } };
+}
+
+export async function saveWorkspaceLocalAuth(
+  workspaceId: string,
+  localAuth: AuthUsersMap
+): Promise<void> {
+  const clean: AuthUsersMap = {
+    A: { u: String(localAuth.A.u).slice(0, 60), h: String(localAuth.A.h).slice(0, 128) },
+    B: { u: String(localAuth.B.u).slice(0, 60), h: String(localAuth.B.h).slice(0, 128) },
+  };
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId), {
+      localAuth: clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `workspaces/${workspaceId}`);
+    throw err;
+  }
 }
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -300,6 +337,7 @@ export async function createWorkspaceWithSeed(
   const cleanName = workspaceName.trim().slice(0, 100) || 'Keuangan Keluarga';
   const email = user.email || '';
   const metaPayload = normalizeMetaPayload(seedState);
+  const existingLocalAuth = authUsersGet();
 
   // Batch 1: workspace + owner membership + join code + user private profile
   try {
@@ -309,6 +347,7 @@ export async function createWorkspaceWithSeed(
       name: cleanName,
       joinCode,
       ...metaPayload,
+      ...(existingLocalAuth ? { localAuth: existingLocalAuth } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -359,6 +398,7 @@ export async function createWorkspaceWithSeed(
       name: cleanName,
       joinCode,
       ...metaPayload,
+      localAuth: existingLocalAuth,
     },
   };
 }
@@ -679,6 +719,7 @@ export function subscribeWorkspaceState(
             anggaran: Array.isArray(d.krit?.anggaran) ? d.krit.anggaran : [],
           },
           anggaran: fromFirestoreAnggaran(d.anggaran),
+          localAuth: parseLocalAuth(d.localAuth),
         };
         emit('meta');
       },

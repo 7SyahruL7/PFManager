@@ -119,9 +119,25 @@ service cloud.firestore {
         && k.anggaran is list && k.anggaran.size() <= 200;
     }
 
+    function isValidAuthEntry(e) {
+      return e is map
+        && e.keys().hasAll(['u', 'h'])
+        && e.keys().hasOnly(['u', 'h'])
+        && isBoundedStr(e.u, 1, 60)
+        && isBoundedStr(e.h, 1, 128);
+    }
+
+    function isValidLocalAuth(la) {
+      return la is map
+        && la.keys().hasAll(['A', 'B'])
+        && la.keys().hasOnly(['A', 'B'])
+        && isValidAuthEntry(la.A)
+        && isValidAuthEntry(la.B);
+    }
+
     function isValidWorkspace(d) {
       return d.keys().hasAll(['ownerUid', 'name', 'joinCode', 'seq', 'users', 'pins', 'pinsU', 'krit', 'anggaran', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['ownerUid', 'name', 'joinCode', 'seq', 'users', 'pins', 'pinsU', 'krit', 'anggaran', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['ownerUid', 'name', 'joinCode', 'seq', 'users', 'pins', 'pinsU', 'krit', 'anggaran', 'localAuth', 'createdAt', 'updatedAt'])
         && isValidId(d.ownerUid)
         && isBoundedStr(d.name, 1, 100)
         && isValidJoinCode(d.joinCode)
@@ -131,6 +147,7 @@ service cloud.firestore {
         && isValidPinsU(d.pinsU)
         && isValidKrit(d.krit)
         && d.anggaran is map && d.anggaran.size() <= 200
+        && (!('localAuth' in d) || d.localAuth == null || isValidLocalAuth(d.localAuth))
         && d.createdAt is timestamp
         && isValidTimestamp(d.updatedAt);
     }
@@ -307,7 +324,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (incoming().joinCode == existing().joinCode || existing().ownerUid == request.auth.uid)
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'joinCode', 'seq', 'users', 'pins', 'pinsU', 'krit', 'anggaran', 'updatedAt'
+          'name', 'joinCode', 'seq', 'users', 'pins', 'pinsU', 'krit', 'anggaran', 'localAuth', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser()
         && isValidId(workspaceId)

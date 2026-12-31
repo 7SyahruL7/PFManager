@@ -9,12 +9,15 @@ import {
   parseDigits,
   today,
   verifyDualLogin,
+  type AuthUsersMap,
 } from '../utils/accounting';
 import { NumericInput } from './Animations';
 
 interface LoginScreenProps {
   userNames: { A: string; B: string };
   pendingNotesCount?: number;
+  authUsers?: AuthUsersMap | null;
+  onAuthSaved?: (authUsers: AuthUsersMap) => void;
   onAddQuickNote: (note: Omit<QuickNote, 'id' | 'createdAt'>) => void;
   onSuccess: (user: UserKey) => void;
 }
@@ -22,11 +25,13 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   userNames,
   pendingNotesCount = 0,
+  authUsers,
+  onAuthSaved,
   onAddQuickNote,
   onSuccess,
 }) => {
-  const configured = hasAuthConfigured();
-  const existingUsers = authUsersGet();
+  const existingUsers = authUsers || authUsersGet();
+  const configured = Boolean(existingUsers) || hasAuthConfigured();
 
   // Login form state
   const [username, setUsername] = useState('');
@@ -105,6 +110,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         setError(res.error || 'Gagal membuat akun.');
         return;
       }
+      const saved = authUsersGet();
+      if (saved && onAuthSaved) onAuthSaved(saved);
       onSuccess(res.user);
       return;
     }
