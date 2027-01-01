@@ -31,6 +31,8 @@ export interface TrxHP {
   no?: string;
   acc: number;
   pay?: Array<{ no: string; amt: number }>;
+  fee?: number;
+  feeAcc?: number | null;
 }
 
 export interface TrxTF {

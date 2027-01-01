@@ -63,6 +63,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       .sort(byKode);
   }, [S, kind, activeUser]);
 
+  const bebanAccs = useMemo(() => {
+    return S.akun
+      .filter((a) => a.jenis === 5 && isAccountAllowedForUser(a, activeUser))
+      .sort(byKode);
+  }, [S, activeUser]);
+
   const [m, setM] = useState<'b' | 'l'>(editObj?.hp?.m || 'b');
   const [nos, setNos] = useState<string[]>(
     editObj?.hp?.pay ? editObj.hp.pay.map((x) => x.no) : []
@@ -88,17 +94,72 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     editObj?.ref || editObj?.no || editObj?.inv || ''
   );
 
+  const [feeDigits, setFeeDigits] = useState<string>(() =>
+    editObj?.hp?.m === 'l' && editObj?.hp?.k === 'h' && editObj?.hp?.fee
+      ? String(Math.round(editObj.hp.fee))
+      : ''
+  );
+  const [feeAccId, setFeeAccId] = useState<string>(() =>
+    editObj?.hp?.m === 'l' && editObj?.hp?.k === 'h' && editObj?.hp?.feeAcc
+      ? String(editObj.hp.feeAcc)
+      : ''
+  );
+
   const [rows, setRows] = useState<FormRowState[]>(() => {
     if (editObj) {
-      return editObj.rows.map((r, idx) => {
+      const editFee =
+        !isU &&
+        editObj.hp?.m === 'l' &&
+        editObj.hp?.k === 'h' &&
+        editObj.hp?.fee &&
+        editObj.hp.fee > 0 &&
+        editObj.hp?.feeAcc
+          ? Math.round(editObj.hp.fee)
+          : 0;
+      const editFeeAcc = editFee ? editObj.hp?.feeAcc ?? null : null;
+      let removedFeeRow = false;
+      let subtractedFeeCredit = false;
+      let markedHp = false;
+      const built: FormRowState[] = [];
+      for (const r of editObj.rows) {
+        if (
+          editFee > 0 &&
+          editFeeAcc &&
+          !removedFeeRow &&
+          r.a === editFeeAcc &&
+          Math.round(r.d) === editFee &&
+          !r.k
+        ) {
+          removedFeeRow = true;
+          continue;
+        }
         const a = getAkun(S, r.a);
-        return {
-          hp: !isU && idx === 0,
+        const isHpRow =
+          !isU &&
+          !markedHp &&
+          (editObj.hp?.m === 'l'
+            ? r.a === editObj.hp.acc && (kind === 'h' ? r.d > 0 : r.k > 0)
+            : built.length === 0);
+        if (isHpRow) markedHp = true;
+        let kAmt = r.k ? Math.round(r.k) : 0;
+        if (
+          editFee > 0 &&
+          !subtractedFeeCredit &&
+          !isHpRow &&
+          kAmt >= editFee &&
+          !r.d
+        ) {
+          kAmt = Math.max(0, kAmt - editFee);
+          subtractedFeeCredit = true;
+        }
+        built.push({
+          hp: isHpRow,
           v: a ? lbl(a) : '',
           d: r.d ? String(Math.round(r.d)) : '',
-          k: r.k ? String(Math.round(r.k)) : '',
-        };
-      });
+          k: kAmt ? String(kAmt) : '',
+        });
+      }
+      return built;
     }
     const noteAmt =
       quickNote && quickNote.nominal > 0
@@ -175,9 +236,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const pelunasanRows = rows.filter((r) => !r.hp);
   const totalPelunasan = pelunasanRows.reduce((s, r) => s + getPayAmt(r), 0);
+  const feeAmt = isPelunasan && kind === 'h' ? parseDigits(feeDigits) : 0;
+  const totalKeluar = totalPelunasan + feeAmt;
   const selectedOuts = outs.filter((item) => nos.includes(item.inv));
   const selectedSaldo = selectedOuts.reduce((s, item) => s + item.saldo, 0);
   const totalOrangSaldo = outs.reduce((s, item) => s + item.saldo, 0);
+
+  const firstPayRow = pelunasanRows.find((r) => r.v.trim()) || pelunasanRows[0];
+  const firstPayAcc = firstPayRow
+    ? S.akun.find((x) => lbl(x) === firstPayRow.v)
+    : undefined;
 
   const totalD = rows.reduce((s, r) => s + parseDigits(r.d), 0);
   const totalK = rows.reduce((s, r) => s + parseDigits(r.k), 0);
@@ -187,7 +255,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         orang &&
           nos.length > 0 &&
           totalPelunasan > 0 &&
-          r2(totalPelunasan) <= r2(selectedSaldo)
+          r2(totalPelunasan) <= r2(selectedSaldo) &&
+          (feeAmt === 0 || Boolean(feeAccId))
       )
     : totalD > 0 && selisih === 0;
 
@@ -204,6 +273,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setTempNos([]);
     setLockedHpAcc(false);
     setHpAcc(firstAcc?.id || null);
+    setFeeDigits('');
+    setFeeAccId('');
     setOpenSgIdx(null);
     setErr('');
     setRows([
@@ -221,6 +292,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setNos([]);
     setTempNos([]);
     setLockedHpAcc(false);
+    setFeeDigits('');
+    setFeeAccId('');
     setOpenSgIdx(null);
     setErr('');
     setRows((prev) =>
@@ -362,19 +435,49 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         return;
       }
 
+      let feeAccObj: ReturnType<typeof getAkun> = undefined;
+      if (kind === 'h' && feeAmt > 0) {
+        if (!feeAccId) {
+          setErr('Pilih akun beban untuk biaya admin / transfer.');
+          return;
+        }
+        feeAccObj = getAkun(S, Number(feeAccId));
+        if (
+          !feeAccObj ||
+          feeAccObj.jenis !== 5 ||
+          !isAccountAllowedForUser(feeAccObj, activeUser)
+        ) {
+          setErr(
+            `Pilih akun beban yang sesuai dengan ${uName(S, activeUser)} atau Gabungan.`
+          );
+          return;
+        }
+      }
+
       const parsedRows: Array<{ a: number; d: number; k: number }> = [
         {
           a: hpAccountId,
           d: kind === 'h' ? payTotal : 0,
           k: kind === 'p' ? payTotal : 0,
         },
-        ...payLines.map((p) => ({
+        ...(kind === 'h' && feeAmt > 0 && feeAccObj
+          ? [{ a: feeAccObj.id, d: feeAmt, k: 0 }]
+          : []),
+        ...payLines.map((p, idx) => ({
           a: p.a,
           d: kind === 'p' ? p.amt : 0,
-          k: kind === 'h' ? p.amt : 0,
+          k: kind === 'h' ? p.amt + (idx === 0 ? feeAmt : 0) : 0,
         })),
       ];
-      const hp: Trx['hp'] = { k: kind, m: 'l', acc: hpAccountId, pay };
+      const hp: Trx['hp'] = {
+        k: kind,
+        m: 'l',
+        acc: hpAccountId,
+        pay,
+        ...(kind === 'h' && feeAmt > 0 && feeAccObj
+          ? { fee: feeAmt, feeAcc: feeAccObj.id }
+          : {}),
+      };
       const msg = `${uName(S, activeUser)} · Melunasi ${pay.map((p) => p.no).join(', ')}`;
       onCommit(
         {
@@ -933,6 +1036,83 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               );
             })}
 
+            {kind === 'h' && (
+              <div
+                className="rounded-2xl border p-3 space-y-2"
+                style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--line)' }}
+              >
+                <div className="flex justify-between items-center gap-2 flex-wrap">
+                  <div className="text-[12.5px] font-bold" style={{ color: 'var(--mut)' }}>
+                    Biaya Admin / Transfer (opsional)
+                  </div>
+                  {feeAmt > 0 && (
+                    <span className="text-[11.5px] font-num font-bold" style={{ color: 'var(--out)' }}>
+                      +{rp(feeAmt)}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-2 items-center">
+                  <NumericInput
+                    placeholder="Nominal biaya (0)"
+                    value={feeDigits}
+                    onChangeDigits={(val) => {
+                      setFeeDigits(val);
+                      if (parseDigits(val) > 0 && !feeAccId && bebanAccs.length > 0) {
+                        const suggested =
+                          bebanAccs.find((a) =>
+                            /admin|transfer|tf|bank|biaya/i.test(a.nama)
+                          ) || bebanAccs[0];
+                        setFeeAccId(String(suggested.id));
+                      }
+                    }}
+                    className="!py-2 !px-3 !text-[13.5px]"
+                  />
+                  <select
+                    value={feeAccId}
+                    onChange={(e) => setFeeAccId(e.target.value)}
+                    disabled={feeAmt === 0 && !feeAccId}
+                    className="w-full rounded-xl border px-3 py-2 text-[13.5px]"
+                    style={{
+                      backgroundColor:
+                        feeAmt === 0 && !feeAccId ? 'var(--bg)' : 'var(--card)',
+                      borderColor:
+                        feeAmt > 0 && !feeAccId ? 'var(--out)' : 'var(--line)',
+                      color: 'var(--ink)',
+                    }}
+                  >
+                    <option value="">
+                      {bebanAccs.length
+                        ? '— Pilih akun beban —'
+                        : '— Belum ada akun beban —'}
+                    </option>
+                    {bebanAccs.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        [{a.kode}] {a.nama} · {pemilikLabel(S, a.pemilik)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {feeAmt > 0 && !bebanAccs.length && (
+                  <div className="text-[11.5px] font-bold" style={{ color: 'var(--out)' }}>
+                    Tambahkan akun jenis Beban terlebih dahulu untuk mencatat biaya admin/transfer.
+                  </div>
+                )}
+                {feeAmt > 0 && totalPelunasan > 0 && (
+                  <div className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
+                    Total keluar dari{' '}
+                    <b style={{ color: 'var(--ink)' }}>
+                      {firstPayAcc ? firstPayAcc.nama : 'akun pelunasan pertama'}
+                    </b>
+                    :{' '}
+                    <b className="font-num tabular-nums" style={{ color: 'var(--ink)' }}>
+                      {rp(totalKeluar)}
+                    </b>{' '}
+                    ({rp(totalPelunasan)} + {rp(feeAmt)})
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex justify-between items-center gap-2 flex-wrap pt-1">
               <button
                 type="button"
@@ -952,6 +1132,20 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     {rp(totalPelunasan)}
                   </b>
                 </div>
+                {feeAmt > 0 && (
+                  <>
+                    <div className="text-[12px]" style={{ color: 'var(--mut)' }}>
+                      Biaya Admin / TF:{' '}
+                      <span className="font-num tabular-nums">{rp(feeAmt)}</span>
+                    </div>
+                    <div className="text-[12.5px]">
+                      <span style={{ color: 'var(--mut)' }}>Total Keluar: </span>
+                      <b className="font-num text-[14px] tabular-nums" style={{ color: 'var(--out)' }}>
+                        {rp(totalKeluar)}
+                      </b>
+                    </div>
+                  </>
+                )}
                 {nos.length > 0 && totalPelunasan > 0 && (
                   <div
                     className="text-[11.5px] font-bold font-num"
