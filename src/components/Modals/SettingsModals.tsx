@@ -9,6 +9,7 @@ import type {
   Pemilik,
   PeriodRange,
   ThemeConfig,
+  Trx,
   UserFilter,
   UserKey,
   UserWishlistItem,
@@ -29,6 +30,7 @@ import {
   JENIS,
   lbl,
   ledger,
+  nextNo,
   normalizeSafeWishlistUrl,
   parseAccountsImportFile,
   parseDigits,
@@ -37,6 +39,7 @@ import {
   sortAkunByKode,
   tgl,
   THEME_PRESETS,
+  today,
   uName,
   updateDualAuthCredentials,
 } from '../../utils/accounting';
@@ -595,28 +598,164 @@ export const AkunModal: React.FC<{
   );
 };
 
-/* 3. Daftar Orang (Draft + Explicit Simpan) */
+/* 3. Daftar Orang (Draft + Explicit Simpan + Saldo Awal Hutang/Piutang) */
 export const OrangModal: React.FC<{
   S: FinanceState;
-  onSaveOrangList: (nextOrang: Orang[], nextSeq: number) => void;
+  activeUser: UserKey;
+  onSaveOrangList: (nextOrang: Orang[], nextSeq: number, newTrx?: Trx[]) => void;
   onClose: () => void;
-}> = ({ S, onSaveOrangList, onClose }) => {
+}> = ({ S, activeUser, onSaveOrangList, onClose }) => {
   const [draftOrang, setDraftOrang] = useState<Orang[]>(() =>
     S.orang.map((o) => ({ ...o, pemilik: o.pemilik || 'all' }))
   );
+  const [draftNewTrx, setDraftNewTrx] = useState<Trx[]>([]);
   const [draftSeq, setDraftSeq] = useState<number>(S.seq);
   const [nama, setNama] = useState('');
   const [pemilik, setPemilik] = useState<Pemilik>('all');
+
+  // Optional opening balance state
+  const [saldoJenis, setSaldoJenis] = useState<'none' | 'h' | 'p'>('none');
+  const [saldoDigits, setSaldoDigits] = useState('');
+  const [saldoTgl, setSaldoTgl] = useState<string>(() => today());
+  const [saldoUser, setSaldoUser] = useState<UserKey>(activeUser);
+  const [saldoAccId, setSaldoAccId] = useState<string>('');
+  const [lawanAccId, setLawanAccId] = useState<string>(() => {
+    const modalAcc = sortAkunByKode(S.akun).find((a) => a.jenis === 3);
+    return modalAcc ? String(modalAcc.id) : '';
+  });
+  const [saldoKet, setSaldoKet] = useState('');
   const [err, setErr] = useState('');
+
+  const sortedAkun = sortAkunByKode(S.akun);
+  const hpAkunOptions =
+    saldoJenis === 'h'
+      ? sortedAkun.filter((a) => S.krit.hutang.includes(a.id)).length
+        ? sortedAkun.filter((a) => S.krit.hutang.includes(a.id))
+        : sortedAkun.filter((a) => a.jenis === 2)
+      : saldoJenis === 'p'
+        ? sortedAkun.filter((a) => S.krit.piutang.includes(a.id)).length
+          ? sortedAkun.filter((a) => S.krit.piutang.includes(a.id))
+          : sortedAkun.filter((a) => a.jenis === 1)
+        : [];
+
+  const lawanAkunOptions = sortedAkun.filter(
+    (a) => a.id !== Number(saldoAccId || hpAkunOptions[0]?.id || 0)
+  );
+
+  const pickDefaultHPAcc = (kind: 'h' | 'p'): string => {
+    const kritList = kind === 'h' ? S.krit.hutang : S.krit.piutang;
+    const byKrit = sortedAkun.find((a) => kritList.includes(a.id));
+    if (byKrit) return String(byKrit.id);
+    const fallbackJenis = kind === 'h' ? 2 : 1;
+    const byJenis = sortedAkun.find((a) => a.jenis === fallbackJenis);
+    return byJenis ? String(byJenis.id) : '';
+  };
+
+  const handleSaldoJenisChange = (next: 'none' | 'h' | 'p') => {
+    setSaldoJenis(next);
+    setErr('');
+    if (next === 'h' || next === 'p') {
+      const defHP = pickDefaultHPAcc(next);
+      setSaldoAccId(defHP);
+      if (!lawanAccId || lawanAccId === defHP) {
+        const modalAcc = sortedAkun.find(
+          (a) => a.jenis === 3 && String(a.id) !== defHP
+        );
+        setLawanAccId(modalAcc ? String(modalAcc.id) : '');
+      }
+    }
+  };
 
   const handleAdd = () => {
     const clean = nama.trim();
-    if (!clean) return;
-    const nextSeq = draftSeq + 1;
+    if (!clean) {
+      setErr('Nama orang / pihak wajib diisi.');
+      return;
+    }
+
+    const nominal = parseDigits(saldoDigits);
+    let nextSeq = draftSeq + 1;
+    const orangId = nextSeq;
+    const newTrxList: Trx[] = [];
+
+    if (saldoJenis !== 'none') {
+      if (nominal <= 0) {
+        setErr('Nominal saldo awal harus lebih dari 0.');
+        return;
+      }
+      if (!saldoTgl) {
+        setErr('Tanggal saldo awal wajib diisi.');
+        return;
+      }
+      const hpAcc = Number(saldoAccId || pickDefaultHPAcc(saldoJenis));
+      const lawanAcc = Number(lawanAccId);
+      if (!hpAcc || !getAkun(S, hpAcc)) {
+        setErr(
+          saldoJenis === 'h'
+            ? 'Pilih akun hutang terlebih dahulu.'
+            : 'Pilih akun piutang terlebih dahulu.'
+        );
+        return;
+      }
+      if (!lawanAcc || !getAkun(S, lawanAcc)) {
+        setErr('Pilih akun lawan (misalnya Modal) untuk menyeimbangkan saldo awal.');
+        return;
+      }
+      if (hpAcc === lawanAcc) {
+        setErr('Akun hutang/piutang dan akun lawan tidak boleh sama.');
+        return;
+      }
+
+      const trxUser: UserKey =
+        pemilik === 'A' ? 'A' : pemilik === 'B' ? 'B' : saldoUser;
+      const invNo = nextNo({ ...S, trx: [...S.trx, ...draftNewTrx] }, saldoJenis, saldoTgl);
+      nextSeq += 1;
+      const defaultKet =
+        saldoJenis === 'h'
+          ? `Saldo awal hutang — ${clean}`
+          : `Saldo awal piutang — ${clean}`;
+      const rows =
+        saldoJenis === 'h'
+          ? [
+              { a: lawanAcc, d: nominal, k: 0 },
+              { a: hpAcc, d: 0, k: nominal },
+            ]
+          : [
+              { a: hpAcc, d: nominal, k: 0 },
+              { a: lawanAcc, d: 0, k: nominal },
+            ];
+      newTrxList.push({
+        id: nextSeq,
+        tgl: saldoTgl,
+        ket: saldoKet.trim() || defaultKet,
+        jenis: saldoJenis,
+        user: trxUser,
+        orang: orangId,
+        no: invNo,
+        inv: invNo,
+        ref: '',
+        hp: {
+          k: saldoJenis,
+          m: 'b',
+          no: invNo,
+          acc: hpAcc,
+        },
+        rows,
+      });
+    }
+
     setDraftSeq(nextSeq);
-    setDraftOrang((prev) => [...prev, { id: nextSeq, nama: clean, pemilik }]);
+    setDraftOrang((prev) => [...prev, { id: orangId, nama: clean, pemilik }]);
+    if (newTrxList.length) {
+      setDraftNewTrx((prev) => [...prev, ...newTrxList]);
+    }
     setNama('');
     setPemilik('all');
+    setSaldoJenis('none');
+    setSaldoDigits('');
+    setSaldoKet('');
+    setSaldoTgl(today());
+    setSaldoUser(activeUser);
     setErr('');
   };
 
@@ -627,51 +766,204 @@ export const OrangModal: React.FC<{
     }
     setErr('');
     setDraftOrang((prev) => prev.filter((o) => o.id !== id));
+    setDraftNewTrx((prev) => prev.filter((t) => t.orang !== id));
   };
 
   return (
     <div data-lenis-prevent>
       <ModalHeader title="Daftar Nama Hutang Piutang" actionLabel="Batal" onClose={onClose} />
       <div
-        className="rounded-3xl border p-4 mb-3"
+        className="rounded-3xl border p-4 mb-3 space-y-2.5"
         style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
       >
-        <label className="block text-[12.5px] mb-1" style={{ color: 'var(--mut)' }}>
-          Nama orang / pihak
-        </label>
-        <input
-          value={nama}
-          onChange={(e) => setNama(e.target.value)}
-          placeholder="Contoh: Budi"
-          className="w-full rounded-xl border px-3 py-2 text-[14px] mb-2.5"
-          style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
-        />
+        <div>
+          <label className="block text-[12.5px] mb-1" style={{ color: 'var(--mut)' }}>
+            Nama orang / pihak
+          </label>
+          <input
+            value={nama}
+            onChange={(e) => setNama(e.target.value)}
+            placeholder="Contoh: Budi"
+            className="w-full rounded-xl border px-3 py-2 text-[14px]"
+            style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+          />
+        </div>
 
-        <label className="block text-[12.5px] mb-1" style={{ color: 'var(--mut)' }}>
-          Pemilik
-        </label>
-        <div className="flex gap-2">
+        <div>
+          <label className="block text-[12.5px] mb-1" style={{ color: 'var(--mut)' }}>
+            Pemilik
+          </label>
           <select
             value={pemilik}
             onChange={(e) => setPemilik(e.target.value as Pemilik)}
-            className="flex-1 rounded-xl border px-3 py-2 text-[14px]"
+            className="w-full rounded-xl border px-3 py-2 text-[14px]"
             style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
           >
             <option value="all">Gabungan (Keduanya)</option>
             <option value="A">{uName(S, 'A')}</option>
             <option value="B">{uName(S, 'B')}</option>
           </select>
-          <button
-            type="button"
-            onClick={handleAdd}
-            className="rounded-full border px-5 py-2 font-bold text-[13.5px] cursor-pointer whitespace-nowrap"
-            style={{ borderColor: 'var(--acc)', color: 'var(--acc)' }}
-          >
-            + Tambah
-          </button>
         </div>
+
+        {/* Optional Opening Debt / Receivable Balance */}
+        <div
+          className="rounded-2xl border p-3 space-y-2.5"
+          style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--line)' }}
+        >
+          <div className="text-[12.5px] font-bold">
+            Saldo Awal Hutang / Piutang{' '}
+            <span className="font-normal" style={{ color: 'var(--mut)' }}>
+              (opsional)
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                ['none', 'Tidak Ada'],
+                ['h', 'Hutang'],
+                ['p', 'Piutang'],
+              ] as const
+            ).map(([val, label]) => {
+              const active = saldoJenis === val;
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => handleSaldoJenisChange(val)}
+                  className="rounded-xl border py-2 px-2 text-[12.5px] cursor-pointer"
+                  style={{
+                    backgroundColor: active ? 'var(--hero)' : 'var(--card)',
+                    borderColor: active ? 'var(--hero)' : 'var(--line)',
+                    color: active ? 'var(--gold)' : 'var(--ink)',
+                    fontWeight: active ? 700 : 500,
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          {saldoJenis !== 'none' && (
+            <div className="space-y-2 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[12px] mb-1" style={{ color: 'var(--mut)' }}>
+                    Nominal Saldo Awal (Rp)
+                  </label>
+                  <NumericInput
+                    placeholder="0"
+                    value={saldoDigits}
+                    onChangeDigits={(d) => setSaldoDigits(d)}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] mb-1" style={{ color: 'var(--mut)' }}>
+                    Tanggal
+                  </label>
+                  <input
+                    type="date"
+                    value={saldoTgl}
+                    onChange={(e) => setSaldoTgl(e.target.value)}
+                    className="w-full rounded-xl border px-3 py-2 text-[14px]"
+                    style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[12px] mb-1" style={{ color: 'var(--mut)' }}>
+                    {saldoJenis === 'h' ? 'Akun Hutang' : 'Akun Piutang'}
+                  </label>
+                  <select
+                    value={saldoAccId}
+                    onChange={(e) => setSaldoAccId(e.target.value)}
+                    className="w-full rounded-xl border px-3 py-2 text-[13.5px]"
+                    style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+                  >
+                    <option value="">-- Pilih akun --</option>
+                    {hpAkunOptions.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {lbl(a)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[12px] mb-1" style={{ color: 'var(--mut)' }}>
+                    Akun Lawan (Penyeimbang)
+                  </label>
+                  <select
+                    value={lawanAccId}
+                    onChange={(e) => setLawanAccId(e.target.value)}
+                    className="w-full rounded-xl border px-3 py-2 text-[13.5px]"
+                    style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+                  >
+                    <option value="">-- Pilih akun lawan --</option>
+                    {lawanAkunOptions.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {lbl(a)} ({JENIS[a.jenis]})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {pemilik === 'all' && (
+                <div>
+                  <label className="block text-[12px] mb-1" style={{ color: 'var(--mut)' }}>
+                    Dicatat pada User
+                  </label>
+                  <select
+                    value={saldoUser}
+                    onChange={(e) => setSaldoUser(e.target.value as UserKey)}
+                    className="w-full rounded-xl border px-3 py-2 text-[13.5px]"
+                    style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+                  >
+                    <option value="A">{uName(S, 'A')}</option>
+                    <option value="B">{uName(S, 'B')}</option>
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[12px] mb-1" style={{ color: 'var(--mut)' }}>
+                  Keterangan (opsional)
+                </label>
+                <input
+                  value={saldoKet}
+                  onChange={(e) => setSaldoKet(e.target.value)}
+                  placeholder={
+                    saldoJenis === 'h'
+                      ? 'Saldo awal hutang'
+                      : 'Saldo awal piutang'
+                  }
+                  className="w-full rounded-xl border px-3 py-2 text-[13.5px]"
+                  style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+                />
+              </div>
+
+              <div className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
+                Saldo awal otomatis dicatat sebagai transaksi {saldoJenis === 'h' ? 'Hutang' : 'Piutang'} dengan akun lawan (default Modal) agar laporan tetap seimbang dan bisa dilunasi nanti.
+              </div>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleAdd}
+          className="w-full rounded-full border py-2.5 px-5 font-bold text-[13.5px] cursor-pointer"
+          style={{ borderColor: 'var(--acc)', color: 'var(--acc)' }}
+        >
+          + Tambah ke Daftar
+        </button>
+
         {err && (
-          <div className="text-[13px] font-bold mt-2" style={{ color: 'var(--out)' }}>
+          <div className="text-[13px] font-bold" style={{ color: 'var(--out)' }}>
             {err}
           </div>
         )}
@@ -682,45 +974,69 @@ export const OrangModal: React.FC<{
         style={{ backgroundColor: 'var(--card)', borderColor: 'var(--line)' }}
       >
         {draftOrang.length ? (
-          draftOrang.map((o) => (
-            <div
-              key={o.id}
-              className="flex justify-between items-center gap-2 py-2.5 first:pt-1 last:pb-1"
-              style={{ borderColor: 'var(--line)' }}
-            >
-              <div className="min-w-0">
-                <div className="font-bold text-[14px] truncate">{o.nama}</div>
-                <div className="text-[12px]" style={{ color: 'var(--mut)' }}>
-                  Pemilik: {pemilikLabel(S, o.pemilik)}
+          draftOrang.map((o) => {
+            const pendingTrx = draftNewTrx.find((t) => t.orang === o.id);
+            const pendingAmt = pendingTrx
+              ? pendingTrx.rows.reduce((s, r) => s + r.d, 0)
+              : 0;
+            return (
+              <div
+                key={o.id}
+                className="flex justify-between items-center gap-2 py-2.5 first:pt-1 last:pb-1"
+                style={{ borderColor: 'var(--line)' }}
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-[14px] truncate">{o.nama}</div>
+                  <div className="text-[12px]" style={{ color: 'var(--mut)' }}>
+                    Pemilik: {pemilikLabel(S, o.pemilik)}
+                  </div>
+                  {pendingTrx && pendingAmt > 0 && (
+                    <div
+                      className="text-[12px] font-semibold font-num mt-0.5"
+                      style={{
+                        color: pendingTrx.jenis === 'h' ? 'var(--out)' : 'var(--in)',
+                      }}
+                    >
+                      Saldo awal {pendingTrx.jenis === 'h' ? 'Hutang' : 'Piutang'}:{' '}
+                      {rp(pendingAmt)} · {uName(S, pendingTrx.user)}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <select
+                    value={o.pemilik || 'all'}
+                    onChange={(e) => {
+                      const nextP = e.target.value as Pemilik;
+                      setDraftOrang((prev) =>
+                        prev.map((x) => (x.id === o.id ? { ...x, pemilik: nextP } : x))
+                      );
+                      if (nextP === 'A' || nextP === 'B') {
+                        setDraftNewTrx((prev) =>
+                          prev.map((t) =>
+                            t.orang === o.id ? { ...t, user: nextP } : t
+                          )
+                        );
+                      }
+                    }}
+                    className="rounded-lg border px-2 py-1 text-[12px]"
+                    style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+                  >
+                    <option value="all">Gabungan</option>
+                    <option value="A">{uName(S, 'A')}</option>
+                    <option value="B">{uName(S, 'B')}</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(o.id)}
+                    className="rounded-full border px-2.5 py-1 text-[12px] font-bold cursor-pointer"
+                    style={{ borderColor: 'var(--line)', color: 'var(--out)' }}
+                  >
+                    Hapus
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <select
-                  value={o.pemilik || 'all'}
-                  onChange={(e) => {
-                    const nextP = e.target.value as Pemilik;
-                    setDraftOrang((prev) =>
-                      prev.map((x) => (x.id === o.id ? { ...x, pemilik: nextP } : x))
-                    );
-                  }}
-                  className="rounded-lg border px-2 py-1 text-[12px]"
-                  style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
-                >
-                  <option value="all">Gabungan</option>
-                  <option value="A">{uName(S, 'A')}</option>
-                  <option value="B">{uName(S, 'B')}</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(o.id)}
-                  className="rounded-full border px-2.5 py-1 text-[12px] font-bold cursor-pointer"
-                  style={{ borderColor: 'var(--line)', color: 'var(--out)' }}
-                >
-                  Hapus
-                </button>
-              </div>
-            </div>
-          ))
+            );
+          })
         ) : (
           <p className="m-0 text-[13px]" style={{ color: 'var(--mut)' }}>
             Belum ada nama.
@@ -730,7 +1046,7 @@ export const OrangModal: React.FC<{
 
       <button
         type="button"
-        onClick={() => onSaveOrangList(draftOrang, draftSeq)}
+        onClick={() => onSaveOrangList(draftOrang, draftSeq, draftNewTrx)}
         className="w-full rounded-full py-3 font-bold text-[15px] cursor-pointer"
         style={{ backgroundColor: 'var(--acc)', color: 'var(--onacc)' }}
       >

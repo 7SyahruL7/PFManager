@@ -833,14 +833,23 @@ export default function App() {
     showSuccess('Daftar akun disimpan');
   };
 
-  const handleSaveOrangList = (nextOrang: Orang[], nextSeq: number) => {
+  const handleSaveOrangList = (
+    nextOrang: Orang[],
+    nextSeq: number,
+    newTrx: Trx[] = []
+  ) => {
     updateState((prev) => ({
       ...prev,
       seq: Math.max(prev.seq, nextSeq),
       orang: nextOrang,
+      trx: newTrx.length ? [...prev.trx, ...newTrx] : prev.trx,
     }));
     setModal(null);
-    showSuccess('Daftar nama hutang piutang disimpan');
+    showSuccess(
+      newTrx.length
+        ? `Daftar nama & ${newTrx.length} saldo awal hutang/piutang disimpan`
+        : 'Daftar nama hutang piutang disimpan'
+    );
   };
 
   const handleSaveKrit = (nextKrit: Kriteria) => {
@@ -1731,6 +1740,7 @@ export default function App() {
               {modal.type === 'orang' && (
                 <OrangModal
                   S={S}
+                  activeUser={activeUser}
                   onSaveOrangList={handleSaveOrangList}
                   onClose={() => setModal(null)}
                 />
