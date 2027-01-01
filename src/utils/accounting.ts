@@ -30,6 +30,7 @@ export const GN: Record<keyof Kriteria, string> = {
   piutang: 'Akun Piutang',
   tabungan: 'Akun Tabungan',
   anggaran: 'Akun Anggaran',
+  modalAwal: 'Akun Modal Awal',
 };
 
 export const fmt = (n: number): string =>
@@ -146,6 +147,7 @@ export function createDefaultState(): FinanceState {
       piutang: [2],
       tabungan: [],
       anggaran: [],
+      modalAwal: [4],
     },
     anggaran: {},
     autoDebits: [],
@@ -212,6 +214,7 @@ export function loadState(): FinanceState {
         piutang: Array.isArray(raw.krit.piutang) ? raw.krit.piutang : [],
         tabungan: Array.isArray(raw.krit.tabungan) ? raw.krit.tabungan : [],
         anggaran: Array.isArray(raw.krit.anggaran) ? raw.krit.anggaran : [],
+        modalAwal: Array.isArray(raw.krit.modalAwal) ? raw.krit.modalAwal : [],
       }
     : {
         kas: akun
@@ -228,6 +231,7 @@ export function loadState(): FinanceState {
           .map((a) => a.id),
         tabungan: [],
         anggaran: [],
+        modalAwal: akun.filter((a) => a.jenis === 3).slice(0, 1).map((a) => a.id),
       };
   const anggaran: FinanceState['anggaran'] = {};
   if (raw.anggaran && typeof raw.anggaran === 'object') {
@@ -436,6 +440,46 @@ export function getAkun(S: FinanceState, id: number): Akun | undefined {
 const shouldIncludeAwal = (a: Akun, userFilter: UserFilter): boolean =>
   userFilter === 'all' || a.pemilik === userFilter;
 
+export function getModalAwalAccId(S: FinanceState): number | null {
+  const list = S.krit?.modalAwal || [];
+  for (const id of list) {
+    if (S.akun.some((a) => a.id === id)) return id;
+  }
+  return null;
+}
+
+export function getModalAwalAccount(
+  S: FinanceState,
+  excludeAccId?: number
+): Akun | undefined {
+  const byKritId = getModalAwalAccId(S);
+  if (byKritId && byKritId !== excludeAccId) {
+    const acc = getAkun(S, byKritId);
+    if (acc) return acc;
+  }
+  return sortAkunByKode(S.akun).find(
+    (a) => a.jenis === 3 && a.id !== excludeAccId
+  );
+}
+
+export function getModalAwalOffset(
+  S: FinanceState,
+  targetAcc: Akun,
+  userFilter: UserFilter
+): number {
+  const modalId = getModalAwalAccId(S);
+  if (!modalId || targetAcc.id !== modalId) return 0;
+  let netCredit = 0;
+  for (const other of S.akun) {
+    if (other.id === modalId) continue;
+    const rawAwal = Number(other.awal) || 0;
+    if (!rawAwal) continue;
+    if (!shouldIncludeAwal(other, userFilter)) continue;
+    netCredit += debitNormal(other) ? rawAwal : -rawAwal;
+  }
+  return debitNormal(targetAcc) ? -netCredit : netCredit;
+}
+
 export function ledger(
   S: FinanceState,
   id: number,
@@ -443,7 +487,9 @@ export function ledger(
 ): { saldo: number; out: Array<{ t: Trx; r: { a: number; d: number; k: number }; s: number }> } {
   const a = getAkun(S, id);
   if (!a) return { saldo: 0, out: [] };
-  let s = shouldIncludeAwal(a, userFilter) ? a.awal || 0 : 0;
+  let s =
+    (shouldIncludeAwal(a, userFilter) ? a.awal || 0 : 0) +
+    getModalAwalOffset(S, a, userFilter);
   const out: Array<{ t: Trx; r: { a: number; d: number; k: number }; s: number }> = [];
   [...S.trx]
     .filter((t) => matchUser(t.user, userFilter))
@@ -465,7 +511,9 @@ export function saldoAt(
   dt: string,
   userFilter: UserFilter = 'all'
 ): number {
-  let s = shouldIncludeAwal(a, userFilter) ? a.awal || 0 : 0;
+  let s =
+    (shouldIncludeAwal(a, userFilter) ? a.awal || 0 : 0) +
+    getModalAwalOffset(S, a, userFilter);
   S.trx.forEach((t) => {
     if (t.tgl <= dt && matchUser(t.user, userFilter)) {
       t.rows.forEach((r) => {

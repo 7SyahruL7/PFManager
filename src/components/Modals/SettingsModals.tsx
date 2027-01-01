@@ -25,6 +25,8 @@ import {
   flow,
   fmt,
   getAkun,
+  getModalAwalAccount,
+  getModalAwalOffset,
   GN,
   isAccountAllowedForUser,
   JENIS,
@@ -619,10 +621,6 @@ export const OrangModal: React.FC<{
   const [saldoTgl, setSaldoTgl] = useState<string>(() => today());
   const [saldoUser, setSaldoUser] = useState<UserKey>(activeUser);
   const [saldoAccId, setSaldoAccId] = useState<string>('');
-  const [lawanAccId, setLawanAccId] = useState<string>(() => {
-    const modalAcc = sortAkunByKode(S.akun).find((a) => a.jenis === 3);
-    return modalAcc ? String(modalAcc.id) : '';
-  });
   const [saldoKet, setSaldoKet] = useState('');
   const [err, setErr] = useState('');
 
@@ -638,10 +636,6 @@ export const OrangModal: React.FC<{
           : sortedAkun.filter((a) => a.jenis === 1)
         : [];
 
-  const lawanAkunOptions = sortedAkun.filter(
-    (a) => a.id !== Number(saldoAccId || hpAkunOptions[0]?.id || 0)
-  );
-
   const pickDefaultHPAcc = (kind: 'h' | 'p'): string => {
     const kritList = kind === 'h' ? S.krit.hutang : S.krit.piutang;
     const byKrit = sortedAkun.find((a) => kritList.includes(a.id));
@@ -651,18 +645,17 @@ export const OrangModal: React.FC<{
     return byJenis ? String(byJenis.id) : '';
   };
 
+  const resolvedHPAccId =
+    saldoJenis === 'h' || saldoJenis === 'p'
+      ? Number(saldoAccId || pickDefaultHPAcc(saldoJenis))
+      : undefined;
+  const autoModalAwalAcc = getModalAwalAccount(S, resolvedHPAccId);
+
   const handleSaldoJenisChange = (next: 'none' | 'h' | 'p') => {
     setSaldoJenis(next);
     setErr('');
     if (next === 'h' || next === 'p') {
-      const defHP = pickDefaultHPAcc(next);
-      setSaldoAccId(defHP);
-      if (!lawanAccId || lawanAccId === defHP) {
-        const modalAcc = sortedAkun.find(
-          (a) => a.jenis === 3 && String(a.id) !== defHP
-        );
-        setLawanAccId(modalAcc ? String(modalAcc.id) : '');
-      }
+      setSaldoAccId(pickDefaultHPAcc(next));
     }
   };
 
@@ -688,7 +681,7 @@ export const OrangModal: React.FC<{
         return;
       }
       const hpAcc = Number(saldoAccId || pickDefaultHPAcc(saldoJenis));
-      const lawanAcc = Number(lawanAccId);
+      const lawanObj = getModalAwalAccount(S, hpAcc);
       if (!hpAcc || !getAkun(S, hpAcc)) {
         setErr(
           saldoJenis === 'h'
@@ -697,14 +690,11 @@ export const OrangModal: React.FC<{
         );
         return;
       }
-      if (!lawanAcc || !getAkun(S, lawanAcc)) {
-        setErr('Pilih akun lawan (misalnya Modal) untuk menyeimbangkan saldo awal.');
+      if (!lawanObj) {
+        setErr('Atur Akun Modal Awal terlebih dahulu di menu ⋮ → Kriteria Akun.');
         return;
       }
-      if (hpAcc === lawanAcc) {
-        setErr('Akun hutang/piutang dan akun lawan tidak boleh sama.');
-        return;
-      }
+      const lawanAcc = lawanObj.id;
 
       const trxUser: UserKey =
         pemilik === 'A' ? 'A' : pemilik === 'B' ? 'B' : saldoUser;
@@ -872,44 +862,23 @@ export const OrangModal: React.FC<{
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[12px] mb-1" style={{ color: 'var(--mut)' }}>
-                    {saldoJenis === 'h' ? 'Akun Hutang' : 'Akun Piutang'}
-                  </label>
-                  <select
-                    value={saldoAccId}
-                    onChange={(e) => setSaldoAccId(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2 text-[13.5px]"
-                    style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
-                  >
-                    <option value="">-- Pilih akun --</option>
-                    {hpAkunOptions.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {lbl(a)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[12px] mb-1" style={{ color: 'var(--mut)' }}>
-                    Akun Lawan (Penyeimbang)
-                  </label>
-                  <select
-                    value={lawanAccId}
-                    onChange={(e) => setLawanAccId(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2 text-[13.5px]"
-                    style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
-                  >
-                    <option value="">-- Pilih akun lawan --</option>
-                    {lawanAkunOptions.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {lbl(a)} ({JENIS[a.jenis]})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label className="block text-[12px] mb-1" style={{ color: 'var(--mut)' }}>
+                  {saldoJenis === 'h' ? 'Akun Hutang' : 'Akun Piutang'}
+                </label>
+                <select
+                  value={saldoAccId}
+                  onChange={(e) => setSaldoAccId(e.target.value)}
+                  className="w-full rounded-xl border px-3 py-2 text-[13.5px]"
+                  style={{ backgroundColor: 'var(--inp)', borderColor: 'var(--line)' }}
+                >
+                  <option value="">-- Pilih akun --</option>
+                  {hpAkunOptions.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {lbl(a)}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {pemilik === 'all' && (
@@ -946,8 +915,16 @@ export const OrangModal: React.FC<{
                 />
               </div>
 
-              <div className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
-                Saldo awal otomatis dicatat sebagai transaksi {saldoJenis === 'h' ? 'Hutang' : 'Piutang'} dengan akun lawan (default Modal) agar laporan tetap seimbang dan bisa dilunasi nanti.
+              <div className="text-[11.5px]" style={{ color: autoModalAwalAcc ? 'var(--mut)' : 'var(--out)' }}>
+                {autoModalAwalAcc ? (
+                  <>
+                    Akun lawan otomatis dari Kriteria <b>Akun Modal Awal</b>: <b>{lbl(autoModalAwalAcc)}</b>.
+                  </>
+                ) : (
+                  <>
+                    Belum ada <b>Akun Modal Awal</b> di Kriteria Akun. Atur dulu di menu <b>⋮ → Kriteria Akun</b>.
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -1138,6 +1115,7 @@ export const KritEditModal: React.FC<{
     piutang: [...S.krit.piutang],
     tabungan: [...S.krit.tabungan],
     anggaran: [...(S.krit.anggaran || [])],
+    modalAwal: [...(S.krit.modalAwal || [])],
   }));
 
   const groups: Array<[keyof Kriteria, AkunJenis]> = onlyTabungan
@@ -1148,15 +1126,24 @@ export const KritEditModal: React.FC<{
         ['piutang', 1],
         ['tabungan', 1],
         ['anggaran', 5],
+        ['modalAwal', 3],
       ];
 
   const toggleGroup = (g: keyof Kriteria, id: number) => {
-    setDraftKrit((prev) => ({
-      ...prev,
-      [g]: prev[g].includes(id)
-        ? prev[g].filter((x) => x !== id)
-        : [...prev[g], id],
-    }));
+    setDraftKrit((prev) => {
+      if (g === 'modalAwal') {
+        return {
+          ...prev,
+          modalAwal: (prev.modalAwal || []).includes(id) ? [] : [id],
+        };
+      }
+      return {
+        ...prev,
+        [g]: prev[g].includes(id)
+          ? prev[g].filter((x) => x !== id)
+          : [...prev[g], id],
+      };
+    });
   };
 
   return (
@@ -1174,6 +1161,7 @@ export const KritEditModal: React.FC<{
       {groups.map(([g, j]) => {
         const L = S.akun.filter((a) => a.jenis === j).sort(byKode);
         const isBudget = g === 'anggaran';
+        const isModalAwal = g === 'modalAwal';
         return (
           <div
             key={g}
@@ -1186,9 +1174,14 @@ export const KritEditModal: React.FC<{
                 Pilih akun beban yang tersedia untuk dianggarkan. Nominal anggaran diatur di menu Anggaran sesuai kebutuhan.
               </p>
             )}
+            {isModalAwal && (
+              <p className="text-[12px] mt-0 mb-2.5" style={{ color: 'var(--mut)' }}>
+                Pilih 1 akun Modal yang otomatis menjadi akun lawan (penyeimbang) untuk saldo awal setiap akun dan saldo awal nama hutang/piutang.
+              </p>
+            )}
             {L.length ? (
               L.map((a) => {
-                const checked = draftKrit[g].includes(a.id);
+                const checked = (draftKrit[g] || []).includes(a.id);
                 return (
                   <div
                     key={a.id}
@@ -1646,7 +1639,7 @@ export const DetailBBModal: React.FC<{
     <div data-lenis-prevent>
       <ModalHeader title={lbl(a)} onClose={onClose} />
       <div className="text-[12.5px] mb-2" style={{ color: 'var(--mut)' }}>
-        Pemilik akun: {pemilikLabel(S, a.pemilik)} · Saldo awal: {fmt(a.awal)}
+        Pemilik akun: {pemilikLabel(S, a.pemilik)} · Saldo awal: {fmt((a.awal || 0) + getModalAwalOffset(S, a, 'all'))}
       </div>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-[12.5px] leading-tight">

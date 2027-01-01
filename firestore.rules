@@ -111,12 +111,13 @@ service cloud.firestore {
     function isValidKrit(k) {
       return k is map
         && k.keys().hasAll(['kas', 'hutang', 'piutang', 'tabungan', 'anggaran'])
-        && k.keys().hasOnly(['kas', 'hutang', 'piutang', 'tabungan', 'anggaran'])
+        && k.keys().hasOnly(['kas', 'hutang', 'piutang', 'tabungan', 'anggaran', 'modalAwal'])
         && k.kas is list && k.kas.size() <= 200
         && k.hutang is list && k.hutang.size() <= 200
         && k.piutang is list && k.piutang.size() <= 200
         && k.tabungan is list && k.tabungan.size() <= 200
-        && k.anggaran is list && k.anggaran.size() <= 200;
+        && k.anggaran is list && k.anggaran.size() <= 200
+        && (!('modalAwal' in k) || (k.modalAwal is list && k.modalAwal.size() <= 200));
     }
 
     function isValidAuthEntry(e) {

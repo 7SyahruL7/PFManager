@@ -90,6 +90,7 @@ export interface Kriteria {
   piutang: number[];
   tabungan: number[];
   anggaran: number[];
+  modalAwal: number[];
 }
 
 export interface AnggaranItem {

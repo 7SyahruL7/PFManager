@@ -825,6 +825,7 @@ export default function App() {
           piutang: prev.krit.piutang.filter((id) => validIds.has(id)),
           tabungan: prev.krit.tabungan.filter((id) => validIds.has(id)),
           anggaran: (prev.krit.anggaran || []).filter((id) => validIds.has(id)),
+          modalAwal: (prev.krit.modalAwal || []).filter((id) => validIds.has(id)),
         },
         anggaran: nextAnggaran,
       };

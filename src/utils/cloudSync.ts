@@ -301,6 +301,7 @@ function normalizeMetaPayload(state: FinanceState) {
       piutang: Array.isArray(state.krit?.piutang) ? state.krit.piutang.slice(0, 200) : [],
       tabungan: Array.isArray(state.krit?.tabungan) ? state.krit.tabungan.slice(0, 200) : [],
       anggaran: Array.isArray(state.krit?.anggaran) ? state.krit.anggaran.slice(0, 200) : [],
+      modalAwal: Array.isArray(state.krit?.modalAwal) ? state.krit.modalAwal.slice(0, 200) : [],
     },
     anggaran: toFirestoreAnggaran(state.anggaran || {}),
   };
@@ -717,6 +718,7 @@ export function subscribeWorkspaceState(
             piutang: Array.isArray(d.krit?.piutang) ? d.krit.piutang : [],
             tabungan: Array.isArray(d.krit?.tabungan) ? d.krit.tabungan : [],
             anggaran: Array.isArray(d.krit?.anggaran) ? d.krit.anggaran : [],
+            modalAwal: Array.isArray(d.krit?.modalAwal) ? d.krit.modalAwal : [],
           },
           anggaran: fromFirestoreAnggaran(d.anggaran),
           localAuth: parseLocalAuth(d.localAuth),
